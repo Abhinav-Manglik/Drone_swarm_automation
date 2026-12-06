@@ -1,0 +1,8 @@
+# MAVSDK-Python: from v4 the "mavsdk" package is a NEW native binding with a different API.
+# This project uses the gRPC-style API (System(port=...), drone.action.arm(), ...), so pin <4.
+# (Alternative: `pip install mavsdk-grpc` and change `from mavsdk import System`
+#  to `from mavsdk_grpc import System` in leader/ and follower/.)
+mavsdk<4
+ultralytics
+opencv-python
+numpy

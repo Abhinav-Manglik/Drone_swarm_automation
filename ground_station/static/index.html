@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ground Station — multi-drone inspection</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #151b23; --panel2: #1b222c; --line: #2a3340; --text: #dfe6ee;
+    --dim: #8b98a8; --accent: #58a6ff; --ok: #2ecc71; --warn: #f5a623; --bad: #ff5c5c;
+    --leader: #b48cff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  #app { display: grid; grid-template-rows: auto 1fr auto; height: 100vh; }
+  header { display: flex; align-items: center; gap: 14px; padding: 8px 14px; background: var(--panel);
+    border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 15px; margin: 0; font-weight: 600; letter-spacing: .2px; }
+  .chip { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 11px; font-weight: 600;
+    background: var(--panel2); border: 1px solid var(--line); color: var(--dim); white-space: nowrap; }
+  .chip.live { color: #fff; background: #b3261e; border-color: #b3261e; }
+  .chip.replay { color: #fff; background: #6b4bc4; border-color: #6b4bc4; }
+  .chip.off { color: var(--bad); border-color: var(--bad); }
+  .chip.ok { color: var(--ok); border-color: #1f6f43; }
+  .chip.warn { color: var(--warn); border-color: #7a5512; }
+  .chip.bad { color: var(--bad); border-color: #7a2323; }
+  .chip.info { color: var(--accent); border-color: #1d4b80; }
+  #clock { font-variant-numeric: tabular-nums; font-size: 15px; font-weight: 600; }
+  #progressWrap { flex: 1; max-width: 360px; display: flex; align-items: center; gap: 8px; }
+  .bar { flex: 1; height: 8px; background: var(--panel2); border-radius: 4px; overflow: hidden;
+    border: 1px solid var(--line); }
+  .bar > div { height: 100%; background: var(--ok); width: 0; transition: width .4s; }
+  .spacer { flex: 1; }
+  main { display: grid; grid-template-columns: 1fr 400px; min-height: 0; }
+  #mapWrap { position: relative; min-width: 0; min-height: 0; }
+  canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  #mapTools { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; }
+  button, select { background: var(--panel); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 4px 9px; font: inherit; cursor: pointer; }
+  button:hover, select:hover { border-color: var(--accent); }
+  button.on { border-color: var(--accent); color: var(--accent); }
+  #banner { position: absolute; top: 48px; left: 50%; transform: translateX(-50%); padding: 6px 16px;
+    border-radius: 8px; font-weight: 600; display: none; box-shadow: 0 4px 16px #0008; }
+  #legend { position: absolute; bottom: 10px; right: 10px; background: #151b23e6; border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px 10px; font-size: 11px; color: var(--dim); line-height: 1.7; }
+  #legend i { display: inline-block; width: 10px; height: 10px; margin-right: 5px; vertical-align: -1px; }
+  aside { background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto; min-height: 0; }
+  section { padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  section h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .8px; color: var(--dim);
+    margin: 0 0 8px; font-weight: 600; display: flex; justify-content: space-between; }
+  .drone { display: grid; grid-template-columns: 12px 1fr auto; gap: 2px 8px; padding: 6px 8px;
+    background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; cursor: pointer; }
+  .drone.lost { opacity: .6; border-color: #7a2323; }
+  .drone .dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 4px; }
+  .drone .name { font-weight: 600; }
+  .drone .meta { grid-column: 2 / 4; color: var(--dim); font-size: 12px; display: flex; flex-wrap: wrap; gap: 4px 12px; }
+  .batt { display: inline-flex; align-items: center; gap: 4px; }
+  .batt span { display: inline-block; width: 34px; height: 7px; border: 1px solid var(--dim); border-radius: 2px; position: relative; }
+  .batt span b { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ok); }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th { text-align: left; color: var(--dim); font-weight: 500; padding: 3px 4px; border-bottom: 1px solid var(--line); }
+  td { padding: 4px; border-bottom: 1px solid #202834; vertical-align: top; }
+  tr.sel td { background: #1d2a3a; }
+  td.note { color: var(--dim); font-size: 11px; }
+  a.photo { color: var(--accent); cursor: pointer; text-decoration: none; }
+  .ev { display: grid; grid-template-columns: 54px 1fr; gap: 6px; padding: 2px 0; font-size: 12px; }
+  .ev .t, .log .t { color: var(--dim); font-variant-numeric: tabular-nums; }
+  .ev.bad { color: #ff9a9a; } .ev.good { color: #8fe3b0; }
+  .log { font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; max-height: 260px; overflow-y: auto; }
+  .log div { white-space: pre-wrap; word-break: break-word; }
+  .log .WARNING { color: var(--warn); } .log .ERROR { color: var(--bad); }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 12px; }
+  .kv div:nth-child(odd) { color: var(--dim); }
+  .empty { color: var(--dim); font-size: 12px; }
+  footer { display: none; align-items: center; gap: 10px; padding: 8px 14px; background: var(--panel);
+    border-top: 1px solid var(--line); }
+  footer input[type=range] { flex: 1; accent-color: #8a6cf0; }
+  #modal { position: fixed; inset: 0; background: #000c; display: none; align-items: center;
+    justify-content: center; z-index: 10; cursor: zoom-out; }
+  #modal img { max-width: 92vw; max-height: 88vh; border-radius: 8px; box-shadow: 0 8px 40px #000; }
+  #modal div { position: absolute; top: 16px; color: #fff; font-weight: 600; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Ground Station</h1>
+    <span id="mode" class="chip">connecting…</span>
+    <span id="clock">00:00</span>
+    <span id="phase" class="chip">—</span>
+    <div id="progressWrap"><div class="bar"><div id="progBar"></div></div><span id="progText" class="chip">0/0 inspected</span></div>
+    <span class="spacer"></span>
+    <span id="conn" class="chip">—</span>
+  </header>
+  <main>
+    <div id="mapWrap">
+      <canvas id="map"></canvas>
+      <div id="banner"></div>
+      <div id="mapTools">
+        <button id="btnFit" title="Fit everything (double-click the map)">Fit</button>
+        <select id="selFollow" title="Keep a drone in the centre"><option value="">Follow: off</option></select>
+        <button id="btnTrails" class="on">Paths</button>
+        <button id="btnMargins" class="on" title="Show the 3 m safety margin the planner keeps">Margins</button>
+        <button id="btnLabels" class="on">Labels</button>
+      </div>
+      <div id="legend">
+        <div><i style="background:var(--leader);border-radius:50%"></i>leader &nbsp; <i style="background:#4aa3ff;border-radius:50%"></i>followers</div>
+        <div><i style="background:#f5a623;transform:rotate(45deg)"></i>waiting &nbsp;<i style="background:#4aa3ff;transform:rotate(45deg)"></i>assigned &nbsp;<i style="background:#2ecc71;transform:rotate(45deg)"></i>inspected &nbsp;<i style="background:#ff5c5c;transform:rotate(45deg)"></i>failed</div>
+        <div><i style="background:#3b4454"></i>building &nbsp; <i style="background:#2c6a37;border-radius:50%"></i>tree / pole &nbsp; <i style="border:1px dashed #7d8ea3"></i>search area</div>
+        <div>wheel: zoom · drag: pan · double-click: fit</div>
+      </div>
+    </div>
+    <aside>
+      <section><h2>Drones <span id="nDrones"></span></h2><div id="drones"></div></section>
+      <section><h2>Targets <span id="nTargets"></span></h2><div id="targets"></div></section>
+      <section><h2>Failures / recovery</h2><div id="events"></div></section>
+      <section><h2>Safety</h2><div id="safety"></div></section>
+      <section><h2>Log <span class="chip" id="logSrc">leader</span></h2><div id="log" class="log"></div></section>
+    </aside>
+  </main>
+  <footer id="replayBar">
+    <button id="btnPlay">▶ Play</button>
+    <select id="selSpeed"><option>1</option><option>2</option><option selected>4</option><option>8</option><option>16</option></select><span style="color:var(--dim)">× speed</span>
+    <input id="slider" type="range" min="0" max="1000" value="0" step="1">
+    <span id="replayTime" style="font-variant-numeric:tabular-nums">0:00 / 0:00</span>
+  </footer>
+</div>
+<div id="modal"><div id="modalTitle"></div><img id="modalImg" alt="inspection photos"></div>
+
+<script>
+"use strict";
+// ------------------------------------------------------------------ state
+const PALETTE = ["#4aa3ff", "#2ed3b7", "#ffb347", "#ff6b9a", "#9be15d", "#ff8a65"];
+const TSTATE = { waiting: "#f5a623", assigned: "#4aa3ff", done: "#2ecc71", failed: "#ff5c5c",
+                 rejected: "#7d8796", found: "#f5a623", duplicate: "#555" };
+const S = {
+  mode: null, static: null, frame: null, events: [], log: [], trails: {},
+  track: null, t: 0, playing: false, lastTick: 0,
+  view: { cx: 20, cy: 0, scale: 4 }, fitted: false, follow: "", selTarget: null,
+  opt: { trails: true, margins: true, labels: true },
+  yieldSeen: {}, yieldFlash: {}, connOk: false, lastOk: 0, errCount: 0,
+};
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmtT = (t) => { t = Math.max(0, Math.floor(t || 0)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
+const colorOf = (id) => (id === -1 || id === "-1") ? getComputedStyle(document.body).getPropertyValue("--leader").trim() || "#b48cff"
+  : PALETTE[((+id) % PALETTE.length + PALETTE.length) % PALETTE.length];
+const nameOf = (id) => (+id === -1 ? "Leader" : `F${id}`);
+
+// ------------------------------------------------------------------ data sources
+async function start() {
+  const mode = await fetch("/api/mode", { cache: "no-store" }).then((r) => r.json()).catch(() => ({}));
+  const r = await fetch(mode.mode === "replay" ? "/api/track" : "/api/state", { cache: "no-store" }).catch(() => null);
+  if (!r || !r.ok) { $("mode").textContent = "no data"; $("mode").className = "chip off"; return; }
+  if (mode.mode === "replay") { S.mode = "replay"; setupReplay(await r.json()); }
+  else { S.mode = "live"; applyLive(await r.json()); setInterval(pollLive, 500); }
+  $("mode").textContent = S.mode === "live" ? "● LIVE" : "REPLAY";
+  $("mode").className = "chip " + S.mode;
+  requestAnimationFrame(loop);
+}
+
+async function pollLive() {
+  try {
+    const r = await fetch("/api/state", { cache: "no-store" });
+    if (!r.ok) throw new Error(r.status);
+    applyLive(await r.json());
+    S.connOk = true; S.lastOk = Date.now(); S.errCount = 0;
+  } catch (e) {
+    S.errCount++;
+    if (S.errCount > 3 && S.connOk) { S.connOk = false; render(); }   // redraw: show "leader offline"
+  }
+}
+
+function applyLive(d) {
+  S.static = d.static; S.frame = d.frame; S.events = d.events || []; S.log = d.log || [];
+  S.trails = d.trails || {}; S.connOk = true; S.lastOk = Date.now();
+  noteYields(S.frame, Date.now());
+  render();
+}
+
+// Replay: per-drone position series for trails + interpolation.
+function setupReplay(track) {
+  S.track = track; S.static = track.static; S.events = []; S.log = [];
+  const series = {};
+  for (const f of track.frames) {
+    const add = (id, p) => { if (p && p.e != null) (series[id] ||= []).push([f.t, p.e, p.n, p.alt ?? 0]); };
+    add(-1, f.leader);
+    for (const d of f.drones) if (!d.lost) add(d.id, d);
+  }
+  track.series = series;
+  S.t0 = track.frames[0].t; S.t1 = track.frames[track.frames.length - 1].t; S.t = S.t0;
+  $("replayBar").style.display = "flex";
+  $("slider").addEventListener("input", (e) => { S.t = S.t0 + (S.t1 - S.t0) * e.target.value / 1000; S.yieldSeen = {}; replayAt(true); });
+  $("btnPlay").onclick = () => { if (S.t >= S.t1) S.t = S.t0; S.playing = !S.playing; S.lastTick = performance.now(); updPlay(); };
+  updPlay(); replayAt(true);
+}
+function updPlay() { $("btnPlay").textContent = S.playing ? "❚❚ Pause" : "▶ Play"; }
+
+function frameIndexAt(t) {
+  const f = S.track.frames; let lo = 0, hi = f.length - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (f[m].t <= t) lo = m; else hi = m - 1; }
+  return lo;
+}
+function replayAt(force) {
+  const tr = S.track, i = frameIndexAt(S.t), a = tr.frames[i], b = tr.frames[Math.min(i + 1, tr.frames.length - 1)];
+  const k = b.t > a.t ? Math.min(1, Math.max(0, (S.t - a.t) / (b.t - a.t))) : 0;
+  const lerp = (p, q) => (p && q && p.e != null && q.e != null) ? Object.assign({}, p, { e: p.e + (q.e - p.e) * k, n: p.n + (q.n - p.n) * k, alt: (p.alt ?? 0) + ((q.alt ?? 0) - (p.alt ?? 0)) * k }) : p;
+  const fr = Object.assign({}, a, { t: S.t, leader: lerp(a.leader, b.leader),
+    drones: a.drones.map((d) => lerp(d, b.drones.find((x) => x.id === d.id))) });
+  S.frame = fr;
+  S.events = tr.events.filter((e) => e.t <= S.t);
+  const logs = tr.log.filter((l) => l.t <= S.t); S.log = logs.slice(-80);
+  S.trails = {};
+  for (const [id, pts] of Object.entries(tr.series)) {
+    const upto = pts.filter((p) => p[0] <= S.t).map((p) => [p[1], p[2], p[3]]);
+    const cur = id === "-1" ? fr.leader : fr.drones.find((d) => String(d.id) === id);
+    if (cur && cur.e != null && upto.length) upto.push([cur.e, cur.n, cur.alt ?? 0]);
+    S.trails[id] = upto;
+  }
+  noteYields(fr, S.t * 1000);
+  $("slider").value = Math.round(1000 * (S.t - S.t0) / Math.max(1e-6, S.t1 - S.t0));
+  $("replayTime").textContent = `${fmtT(S.t)} / ${fmtT(S.t1)}`;
+  render(force);
+}
+
+// "GIVE WAY" flash when a follower's give-way counter goes up.
+function noteYields(fr, nowMs) {
+  for (const d of fr.drones || []) {
+    const prev = S.yieldSeen[d.id];
+    if (prev !== undefined && d.yields > prev) S.yieldFlash[d.id] = nowMs;
+    S.yieldSeen[d.id] = d.yields;
+  }
+  S.nowMs = nowMs;
+}
+
+// ------------------------------------------------------------------ map drawing
+const cv = $("map"), ctx = cv.getContext("2d");
+function sizeCanvas() {
+  const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  S.W = r.width; S.H = r.height;
+}
+const sx = (e) => S.W / 2 + (e - S.view.cx) * S.view.scale;
+const sy = (n) => S.H / 2 - (n - S.view.cy) * S.view.scale;
+const wx = (x) => S.view.cx + (x - S.W / 2) / S.view.scale;
+const wy = (y) => S.view.cy - (y - S.H / 2) / S.view.scale;
+
+function bounds() {
+  const pts = [];
+  const st = S.static || {}, fr = S.frame || {};
+  if (st.search_area) { const [a, b, c, d] = st.search_area; pts.push([a, b], [c, d]); }
+  for (const o of st.obstacles || []) pts.push([o.e, o.n]);
+  for (const t of fr.targets || []) pts.push([t.e, t.n]);
+  for (const d of fr.drones || []) pts.push([d.e, d.n]);
+  if (fr.leader) pts.push([fr.leader.e, fr.leader.n]);
+  for (const h of Object.values(st.homes || {})) pts.push(h);
+  if (!pts.length) pts.push([-40, -40], [40, 40]);
+  let [e0, n0, e1, n1] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [e, n] of pts) { e0 = Math.min(e0, e); e1 = Math.max(e1, e); n0 = Math.min(n0, n); n1 = Math.max(n1, n); }
+  return [e0 - 12, n0 - 12, e1 + 12, n1 + 12];
+}
+function fit() {
+  const [e0, n0, e1, n1] = bounds();
+  S.view.cx = (e0 + e1) / 2; S.view.cy = (n0 + n1) / 2;
+  S.view.scale = Math.max(0.5, Math.min((S.W - 40) / (e1 - e0), (S.H - 40) / (n1 - n0)));
+}
+
+function niceStep(px) {           // grid step (m) so lines are >= px apart
+  const m = px / S.view.scale, p = Math.pow(10, Math.floor(Math.log10(m)));
+  for (const k of [1, 2, 5, 10]) if (k * p >= m) return k * p;
+  return 10 * p;
+}
+
+function polyBox(o, grow) {
+  const hx = o.size_e / 2 + grow, hy = o.size_n / 2 + grow, a = (o.yaw_deg || 0) * Math.PI / 180;
+  const c = Math.cos(a), s = Math.sin(a);
+  return [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]].map(([x, y]) => [o.e + x * c - y * s, o.n + x * s + y * c]);
+}
+function pathPoly(pts) { ctx.beginPath(); pts.forEach(([e, n], i) => i ? ctx.lineTo(sx(e), sy(n)) : ctx.moveTo(sx(e), sy(n))); ctx.closePath(); }
+
+function label(text, x, y, color, opts = {}) {
+  if (!S.opt.labels && !opts.always) return;
+  ctx.font = `${opts.bold ? "600 " : ""}${opts.size || 11}px -apple-system, sans-serif`;
+  const w = ctx.measureText(text).width;
+  if (opts.bg !== false) { ctx.fillStyle = "#0d1117cc"; ctx.fillRect(x - 2, y - 10, w + 4, 13); }
+  ctx.fillStyle = color; ctx.fillText(text, x, y);
+}
+
+function drawDrone(p, color, name, opts) {
+  const x = sx(p.e), y = sy(p.n), r = opts.big ? 9 : 7;
+  const speed = Math.hypot(p.ve || 0, p.vn || 0);
+  ctx.save(); ctx.translate(x, y);
+  if (opts.flash) {                                    // give-way ring
+    const ph = (performance.now() / 300) % 1;
+    ctx.strokeStyle = `rgba(245,166,35,${1 - ph})`; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(0, 0, r + 4 + ph * 14, 0, 7); ctx.stroke();
+  }
+  if (opts.lost) {
+    ctx.strokeStyle = "#ff5c5c"; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(-r, -r); ctx.lineTo(r, r); ctx.moveTo(r, -r); ctx.lineTo(-r, r); ctx.stroke();
+  } else if (speed > 0.3) {
+    ctx.rotate(Math.atan2(p.ve, p.vn));                 // heading: 0 = north (up)
+    ctx.beginPath(); ctx.moveTo(0, -r - 4); ctx.lineTo(r * 0.85, r); ctx.lineTo(0, r * 0.45); ctx.lineTo(-r * 0.85, r); ctx.closePath();
+    ctx.fillStyle = color; ctx.fill(); ctx.strokeStyle = "#0d1117"; ctx.lineWidth = 1.5; ctx.stroke();
+  } else {
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.8, 0, 7);
+    if (opts.landed) { ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke(); }
+    else { ctx.fillStyle = color; ctx.fill(); ctx.strokeStyle = "#0d1117"; ctx.lineWidth = 1.5; ctx.stroke(); }
+  }
+  ctx.restore();
+  const alt = p.alt != null ? ` ${p.alt.toFixed(0)} m` : "";
+  label(`${name}${alt}${opts.lost ? " LOST" : ""}${opts.flash ? " GIVE WAY" : ""}`, x + r + 4, y - r, opts.lost ? "#ff8080" : (opts.flash ? "#f5a623" : color), { bold: true, always: true });
+}
+
+function draw() {
+  const st = S.static, fr = S.frame;
+  ctx.fillStyle = "#0d1117"; ctx.fillRect(0, 0, S.W, S.H);
+  if (!st || !fr) return;
+  if (!S.fitted) { fit(); S.fitted = true; }
+  if (S.follow !== "") {
+    const p = S.follow === "-1" ? fr.leader : (fr.drones || []).find((d) => String(d.id) === S.follow);
+    if (p && p.e != null) { S.view.cx = p.e; S.view.cy = p.n; }
+  }
+  // grid
+  const step = niceStep(60);
+  ctx.lineWidth = 1; ctx.font = "10px -apple-system, sans-serif";
+  for (let e = Math.floor(wx(0) / step) * step; e <= wx(S.W); e += step) {
+    ctx.strokeStyle = e === 0 ? "#2f3b4b" : "#171e27"; ctx.beginPath(); ctx.moveTo(sx(e), 0); ctx.lineTo(sx(e), S.H); ctx.stroke();
+    ctx.fillStyle = "#4a5768"; ctx.fillText(`${Math.round(e)}`, sx(e) + 3, S.H - 6);
+  }
+  for (let n = Math.floor(wy(S.H) / step) * step; n <= wy(0); n += step) {
+    ctx.strokeStyle = n === 0 ? "#2f3b4b" : "#171e27"; ctx.beginPath(); ctx.moveTo(0, sy(n)); ctx.lineTo(S.W, sy(n)); ctx.stroke();
+    ctx.fillStyle = "#4a5768"; ctx.fillText(`${Math.round(n)}`, 4, sy(n) - 3);
+  }
+  // search area + survey path
+  if (st.search_area) {
+    const [a, b, c, d] = st.search_area;
+    ctx.fillStyle = "#58a6ff0a"; ctx.fillRect(sx(a), sy(d), (c - a) * S.view.scale, (d - b) * S.view.scale);
+    ctx.setLineDash([6, 5]); ctx.strokeStyle = "#7d8ea3"; ctx.lineWidth = 1.2;
+    ctx.strokeRect(sx(a), sy(d), (c - a) * S.view.scale, (d - b) * S.view.scale); ctx.setLineDash([]);
+    label("search area", sx(a) + 4, sy(d) + 14, "#7d8ea3", { bg: false });
+  }
+  if (st.survey && st.survey.length > 1) {
+    ctx.strokeStyle = "#b48cff30"; ctx.lineWidth = 6; ctx.lineJoin = "round";
+    ctx.beginPath(); st.survey.forEach(([e, n], i) => i ? ctx.lineTo(sx(e), sy(n)) : ctx.moveTo(sx(e), sy(n))); ctx.stroke();
+  }
+  // obstacles (+ planner safety margin 3 m)
+  for (const o of st.obstacles || []) {
+    if (o.shape === "box") {
+      if (S.opt.margins) { pathPoly(polyBox(o, 3)); ctx.setLineDash([3, 4]); ctx.strokeStyle = "#ff5c5c55"; ctx.lineWidth = 1; ctx.stroke(); ctx.setLineDash([]); }
+      pathPoly(polyBox(o, 0)); ctx.fillStyle = "#3b4454"; ctx.fill(); ctx.strokeStyle = "#5d6b80"; ctx.lineWidth = 1.2; ctx.stroke();
+      label(`${o.name.replace(/_/g, " ")} ${o.height.toFixed(0)} m`, sx(o.e) - 30, sy(o.n) + 4, "#aab6c5", { bg: false });
+    } else {
+      const r = Math.max(o.radius * S.view.scale, 2.5);
+      if (S.opt.margins) { ctx.beginPath(); ctx.arc(sx(o.e), sy(o.n), (o.radius + 3) * S.view.scale, 0, 7); ctx.setLineDash([3, 4]); ctx.strokeStyle = "#ff5c5c55"; ctx.lineWidth = 1; ctx.stroke(); ctx.setLineDash([]); }
+      ctx.beginPath(); ctx.arc(sx(o.e), sy(o.n), r, 0, 7);
+      ctx.fillStyle = o.kind === "pole" ? "#8b96a5" : "#2c6a37"; ctx.fill();
+      ctx.strokeStyle = o.kind === "pole" ? "#c8d0da" : "#3f8f4c"; ctx.lineWidth = 1; ctx.stroke();
+      if (S.view.scale > 3) label(`${o.kind === "pole" ? "lamp post" : "tree"} ${o.height.toFixed(0)} m`, sx(o.e) + r + 3, sy(o.n) + 4, "#7fa88a", { bg: false });
+    }
+  }
+  // homes + ground truth
+  for (const [k, [e, n]] of Object.entries(st.homes || {})) {
+    ctx.strokeStyle = "#7d8ea3"; ctx.lineWidth = 1; ctx.strokeRect(sx(e) - 4, sy(n) - 4, 8, 8);
+  }
+  for (const t of st.truth || []) {
+    ctx.strokeStyle = "#ffffff55"; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(sx(t.e), sy(t.n), 5, 0, 7);
+    ctx.moveTo(sx(t.e) - 8, sy(t.n)); ctx.lineTo(sx(t.e) + 8, sy(t.n)); ctx.moveTo(sx(t.e), sy(t.n) - 8); ctx.lineTo(sx(t.e), sy(t.n) + 8); ctx.stroke();
+  }
+  // trails
+  if (S.opt.trails) {
+    for (const [id, pts] of Object.entries(S.trails || {})) {
+      if (pts.length < 2) continue;
+      ctx.strokeStyle = colorOf(id) + "aa"; ctx.lineWidth = id === "-1" ? 1.6 : 2; ctx.lineJoin = "round";
+      ctx.beginPath(); pts.forEach(([e, n], i) => i ? ctx.lineTo(sx(e), sy(n)) : ctx.moveTo(sx(e), sy(n))); ctx.stroke();
+    }
+  }
+  // targets + assignment lines + inspection circle
+  const drones = fr.drones || [];
+  for (const t of fr.targets || []) {
+    if (t.state === "duplicate") continue;
+    const d = t.state === "assigned" && drones.find((x) => `F${x.id}` === t.follower);
+    if (d && !d.lost) {
+      ctx.setLineDash([5, 5]); ctx.strokeStyle = colorOf(d.id) + "cc"; ctx.lineWidth = 1.3;
+      ctx.beginPath(); ctx.moveTo(sx(d.e), sy(d.n)); ctx.lineTo(sx(t.e), sy(t.n)); ctx.stroke(); ctx.setLineDash([]);
+      if (Math.hypot(d.e - t.e, d.n - t.n) < 10) { ctx.strokeStyle = colorOf(d.id) + "66"; ctx.beginPath(); ctx.arc(sx(t.e), sy(t.n), 6 * S.view.scale, 0, 7); ctx.stroke(); }
+    }
+    const x = sx(t.e), y = sy(t.n), r = t.id === S.selTarget ? 10 : 7;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(Math.PI / 4);
+    ctx.fillStyle = TSTATE[t.state] || "#999"; ctx.fillRect(-r / 1.4, -r / 1.4, r * 1.42, r * 1.42);
+    ctx.strokeStyle = t.id === S.selTarget ? "#fff" : "#0d1117"; ctx.lineWidth = 2; ctx.strokeRect(-r / 1.4, -r / 1.4, r * 1.42, r * 1.42);
+    ctx.restore();
+    label(`#${t.id}${t.state === "done" && t.photos ? ` ✓ ${t.seen}/${t.photos}` : ""}`, x + 9, y + 15, TSTATE[t.state] || "#999", { bold: true, always: true });
+  }
+  // drones
+  const flashMs = 3500;
+  if (fr.leader) drawDrone(fr.leader, colorOf(-1), "Leader", { big: true, landed: fr.leader.state === "landed" });
+  for (const d of drones) {
+    const fl = S.yieldFlash[d.id] !== undefined && (S.nowMs - S.yieldFlash[d.id]) < flashMs;
+    drawDrone(d, d.lost ? "#777" : colorOf(d.id), d.name, { lost: d.lost, landed: d.state === "landed", flash: fl });
+  }
+  // north arrow + scale bar
+  ctx.fillStyle = "#aab6c5"; ctx.font = "600 11px -apple-system, sans-serif";
+  ctx.beginPath(); ctx.moveTo(22, 14); ctx.lineTo(28, 30); ctx.lineTo(22, 26); ctx.lineTo(16, 30); ctx.closePath(); ctx.fill();
+  ctx.fillText("N", 18, 44);
+  const sb = niceStep(80), px = sb * S.view.scale;
+  ctx.strokeStyle = "#aab6c5"; ctx.lineWidth = 2; ctx.beginPath();
+  ctx.moveTo(14, S.H - 26); ctx.lineTo(14 + px, S.H - 26); ctx.moveTo(14, S.H - 30); ctx.lineTo(14, S.H - 22); ctx.moveTo(14 + px, S.H - 30); ctx.lineTo(14 + px, S.H - 22); ctx.stroke();
+  ctx.fillText(`${sb} m`, 18 + px, S.H - 22);
+}
+
+// ------------------------------------------------------------------ side panels
+let lastPanel = 0;
+function render(force) {
+  const now = performance.now();
+  if (!force && now - lastPanel < 250) return;     // panels: max 4x/s (map redraws every frame)
+  lastPanel = now;
+  const fr = S.frame, m = (fr && fr.mission) || {};
+  if (!fr) return;
+  $("clock").textContent = fmtT(fr.t);
+  const phase = m.done ? "complete" : m.ending ? `ending (${m.ending})` : (m.search_done ? `search done · leader ${m.phase}` : `leader: ${m.phase}`);
+  $("phase").textContent = phase;
+  $("phase").className = "chip " + (m.done ? "ok" : m.ending ? "info" : "warn");
+  const total = m.total ?? (fr.targets || []).length, done = m.inspected ?? 0;
+  $("progBar").style.width = total ? `${100 * done / total}%` : "0";
+  $("progText").textContent = `${done}/${total} inspected`;
+  const ban = $("banner");
+  if (m.done) { ban.style.display = "block"; ban.style.background = "#1f6f43"; ban.textContent = `MISSION COMPLETE · ${done}/${total} targets inspected`; }
+  else if (m.ending) { ban.style.display = "block"; ban.style.background = "#1d4b80"; ban.textContent = "All targets handled — drones returning home"; }
+  else ban.style.display = "none";
+  if (S.mode === "live") {
+    $("conn").textContent = S.connOk ? "leader connected" : "leader offline (mission over?) — replay: python -m ground_station.replay";
+    $("conn").className = "chip " + (S.connOk ? "ok" : "off");
+  } else { $("conn").textContent = "recorded mission"; $("conn").className = "chip"; }
+
+  // follow selector
+  const sel = $("selFollow"), ids = ["-1", ...(fr.drones || []).map((d) => String(d.id))];
+  if (sel.options.length !== ids.length + 1) {
+    sel.innerHTML = `<option value="">Follow: off</option>` + ids.map((i) => `<option value="${i}">Follow ${nameOf(i)}</option>`).join("");
+    sel.value = S.follow;
+  }
+
+  // drones
+  const L = fr.leader;
+  let h = "";
+  if (L) h += droneCard({ name: "Leader", state: L.state, alt: L.alt, speed: L.speed, id: -1 }, true);
+  for (const d of fr.drones || []) h += droneCard(d, false);
+  $("drones").innerHTML = h || `<div class="empty">waiting for drones…</div>`;
+  $("nDrones").textContent = `${(fr.drones || []).length + (L ? 1 : 0)}`;
+
+  // targets
+  const ts = (fr.targets || []).filter((t) => t.state !== "duplicate");
+  $("nTargets").textContent = ts.length ? `${ts.length} found` : "";
+  $("targets").innerHTML = ts.length ? `<table><tr><th>#</th><th>state</th><th>by</th><th>offset</th><th>photos</th></tr>` +
+    ts.map((t) => `<tr data-t="${t.id}" class="${t.id === S.selTarget ? "sel" : ""}"><td><b>${t.id}</b></td>` +
+      `<td><span class="chip" style="color:${TSTATE[t.state] || "#999"};border-color:${TSTATE[t.state] || "#999"}55">${esc(t.state === "done" ? "inspected" : t.state)}</span></td>` +
+      `<td>${esc(t.follower || "–")}</td><td>${t.offset != null ? t.offset.toFixed(2) + " m" : "–"}</td>` +
+      `<td>${t.sheet ? `<a class="photo" data-sheet="${esc(t.sheet)}" data-id="${t.id}">${t.seen}/${t.photos} 🖼</a>` : (t.photos ? `${t.seen}/${t.photos}` : "–")}</td></tr>` +
+      (t.note ? `<tr><td></td><td colspan="4" class="note">${esc(t.note)}</td></tr>` : "")).join("") + `</table>`
+    : `<div class="empty">no targets found yet — the leader is searching</div>`;
+
+  // events
+  const ev = S.events || [];
+  $("events").innerHTML = ev.length ? ev.map((e) => {
+    const cls = /RECOVERED/.test(e.text) ? "good" : /LOST|taken back|aborted/.test(e.text) ? "bad" : "";
+    return `<div class="ev ${cls}"><span class="t">${fmtT(e.t)}</span><span>${esc(e.text)}</span></div>`;
+  }).join("") : `<div class="empty">none — every drone healthy</div>`;
+
+  // safety + radio
+  const sf = m.safety || {};
+  let kv = "";
+  if (sf.closest_drones) kv += `<div>closest drones</div><div>${sf.closest_drones.distance_m.toFixed(1)} m (${esc(sf.closest_drones.pair)}, ${sf.closest_drones.horizontal_m.toFixed(1)} m apart, ${sf.closest_drones.vertical_m.toFixed(1)} m vertical)</div>`;
+  for (const [k, c] of Object.entries(sf.obstacle_clearance || {})) kv += `<div>${esc(k)} ↔ obstacle</div><div>${c.distance_m.toFixed(1)} m (${esc(c.obstacle)})</div>`;
+  kv += `<div>collisions</div><div style="color:${(sf.collisions || []).length ? "var(--bad)" : "var(--ok)"}">${(sf.collisions || []).length ? esc(sf.collisions.join("; ")) : "none"}</div>`;
+  if (m.radio) kv += `<div>radio loss test</div><div>${(100 * m.radio.packet_loss).toFixed(0)}%: ${m.radio.sent_dropped}/${m.radio.sent} sent and ${m.radio.received_dropped}/${m.radio.received} received dropped</div>`;
+  $("safety").innerHTML = `<div class="kv">${kv}</div>`;
+
+  // log (keep scrolled to the bottom unless the user scrolled up)
+  const lg = $("log"), atBottom = lg.scrollTop + lg.clientHeight >= lg.scrollHeight - 20;
+  lg.innerHTML = (S.log || []).map((l) => `<div class="${l.level}"><span class="t">${fmtT(l.t)}</span> ${esc(l.msg)}</div>`).join("");
+  if (atBottom) lg.scrollTop = lg.scrollHeight;
+}
+
+function droneCard(d, isLeader) {
+  const color = isLeader ? colorOf(-1) : (d.lost ? "#777" : colorOf(d.id));
+  const st = d.lost ? `<span class="chip bad">LOST · ${d.age != null ? d.age.toFixed(0) + " s" : ""}</span>`
+    : `<span class="chip ${d.state === "busy" ? "info" : d.state === "returning" ? "warn" : d.state === "landed" ? "" : "ok"}">${esc(d.state || "?")}</span>`;
+  let meta = `<span>alt ${d.alt != null ? d.alt.toFixed(1) : "–"} m</span><span>${d.speed != null ? d.speed.toFixed(1) : "–"} m/s</span>`;
+  if (!isLeader) {
+    const b = d.battery, bc = b == null ? "var(--dim)" : b < 30 ? "var(--bad)" : b < 40 ? "var(--warn)" : "var(--ok)";
+    meta += `<span class="batt"><span><b style="width:${b == null ? 0 : Math.max(0, Math.min(100, b))}%;background:${bc}"></b></span>${b == null ? "–" : b.toFixed(0) + "%"}</span>`;
+    meta += `<span>${d.target != null ? "→ target #" + d.target : "no target"}</span>`;
+    meta += `<span>inspected ${d.inspected ?? 0}</span><span>${d.dist ?? 0} m flown</span>`;
+    if (d.yields || d.detours) meta += `<span>gave way ${d.yields}× · ${d.detours} detour(s)</span>`;
+    if (!d.lost && d.state !== "landed" && d.age != null && d.age > 1.5) meta += `<span style="color:var(--warn)">last heard ${d.age.toFixed(1)} s</span>`;
+  }
+  return `<div class="drone ${d.lost ? "lost" : ""}" data-follow="${isLeader ? -1 : d.id}"><div class="dot" style="background:${color}"></div>` +
+    `<div class="name">${esc(isLeader ? "Leader" : d.name)} <span style="color:var(--dim);font-weight:400">${isLeader ? "search + commander" : "follower"}</span></div>` +
+    `<div>${st}</div><div class="meta">${meta}</div></div>`;
+}
+
+// ------------------------------------------------------------------ interaction
+function loop(ts) {
+  if (S.mode === "replay" && S.playing) {
+    const dt = (ts - S.lastTick) / 1000; S.lastTick = ts;
+    S.t = Math.min(S.t1, S.t + dt * (+$("selSpeed").value));
+    if (S.t >= S.t1) { S.playing = false; updPlay(); }
+    replayAt();
+  } else if (S.mode === "replay") S.lastTick = ts;
+  draw();
+  requestAnimationFrame(loop);
+}
+let drag = null;
+cv.addEventListener("mousedown", (e) => { drag = { x: e.clientX, y: e.clientY, cx: S.view.cx, cy: S.view.cy, moved: false }; });
+window.addEventListener("mouseup", (e) => {
+  if (drag && !drag.moved) pickTarget(e);
+  drag = null;
+});
+window.addEventListener("mousemove", (e) => {
+  if (!drag) return;
+  if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 3) { drag.moved = true; S.follow = ""; $("selFollow").value = ""; }
+  S.view.cx = drag.cx - (e.clientX - drag.x) / S.view.scale; S.view.cy = drag.cy + (e.clientY - drag.y) / S.view.scale;
+});
+cv.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  const e0 = wx(x), n0 = wy(y), k = Math.exp(-e.deltaY * 0.0015);
+  S.view.scale = Math.min(60, Math.max(0.3, S.view.scale * k));
+  S.view.cx = e0 - (x - S.W / 2) / S.view.scale; S.view.cy = n0 + (y - S.H / 2) / S.view.scale;
+}, { passive: false });
+cv.addEventListener("dblclick", () => { fit(); });
+function pickTarget(e) {
+  const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  const t = ((S.frame && S.frame.targets) || []).find((t) => Math.hypot(sx(t.e) - x, sy(t.n) - y) < 12);
+  S.selTarget = t ? t.id : null;
+  if (t && t.sheet) showPhoto(t.sheet, t.id);
+  render(true);
+}
+function showPhoto(sheet, id) {
+  $("modalImg").src = `/photos/${encodeURIComponent(sheet)}`;
+  $("modalTitle").textContent = `Target #${id}: inspection photos (click to close)`;
+  $("modal").style.display = "flex";
+}
+$("modal").onclick = () => { $("modal").style.display = "none"; };
+$("targets").addEventListener("click", (e) => {
+  const a = e.target.closest("a.photo");
+  if (a) { showPhoto(a.dataset.sheet, a.dataset.id); return; }
+  const tr = e.target.closest("tr[data-t]");
+  if (tr) {
+    S.selTarget = +tr.dataset.t;
+    const t = S.frame.targets.find((x) => x.id === S.selTarget);
+    if (t) { S.view.cx = t.e; S.view.cy = t.n; S.follow = ""; $("selFollow").value = ""; }
+    render(true);
+  }
+});
+$("drones").addEventListener("click", (e) => {
+  const c = e.target.closest("[data-follow]");
+  if (c) { S.follow = String(c.dataset.follow); $("selFollow").value = S.follow; }
+});
+$("btnFit").onclick = () => { S.follow = ""; $("selFollow").value = ""; fit(); };
+$("selFollow").onchange = (e) => { S.follow = e.target.value; };
+for (const [id, key] of [["btnTrails", "trails"], ["btnMargins", "margins"], ["btnLabels", "labels"]]) {
+  $(id).onclick = () => { S.opt[key] = !S.opt[key]; $(id).classList.toggle("on", S.opt[key]); };
+}
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") $("modal").style.display = "none";
+  if (e.key === " " && S.mode === "replay") { e.preventDefault(); $("btnPlay").click(); }
+});
+window.addEventListener("resize", () => { sizeCanvas(); });
+sizeCanvas();
+start();
+</script>
+</body>
+</html>

@@ -1,0 +1,44 @@
+{
+  "_comment": "Ground truth for inspection_multi.sdf (= inspection_world + 2 extra red pads). ENU: x=east, y=north.",
+  "origin": {
+    "lat": 47.397971057728974,
+    "lon": 8.546163739800146
+  },
+  "targets": [
+    {
+      "name": "target_red",
+      "east_m": 30,
+      "north_m": 10,
+      "lat": 47.39806099,
+      "lon": 8.54656232
+    },
+    {
+      "name": "decoy_blue",
+      "east_m": -20,
+      "north_m": 25,
+      "lat": 47.39819589,
+      "lon": 8.54589802
+    },
+    {
+      "name": "target_far",
+      "east_m": 60,
+      "north_m": -40,
+      "lat": 47.39761133,
+      "lon": 8.54696089
+    },
+    {
+      "name": "target_pair",
+      "east_m": 40,
+      "north_m": 28,
+      "lat": 47.39822287,
+      "lon": 8.54669518
+    },
+    {
+      "name": "target_west",
+      "east_m": -30,
+      "north_m": -45,
+      "lat": 47.39756636,
+      "lon": 8.54576517
+    }
+  ]
+}

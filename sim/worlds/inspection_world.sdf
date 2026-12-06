@@ -1,0 +1,150 @@
+<?xml version="1.0" ?>
+<!--
+  inspection_world.sdf — PX4 + Gazebo (Harmonic) world with known-coordinate ground targets.
+
+  World origin (0,0,0) == lat 47.397971057728974, lon 8.546163739800146 (PX4 default,
+  Zurich). Gazebo is ENU: +x = East, +y = North, +z = Up.
+
+  Ground-truth targets (metres from origin -> GPS):
+    target_red   ( 30,  10) -> 47.39806099, 8.54656232   <- main inspection target
+    decoy_blue   (-20,  25) -> 47.39819589, 8.54589802   <- distractor
+    target_far   ( 60, -40) -> 47.39761133, 8.54696089   <- long-range test
+
+  The plugin block mirrors PX4's own default.sdf (physics, IMU, air pressure,
+  magnetometer, NavSat, sensors/camera). Do not remove them: PX4 SITL needs them.
+  If your PX4 version's default.sdf differs, copy its <plugin> list here.
+-->
+<sdf version="1.9">
+  <world name="inspection_world">
+    <physics type="ode">
+      <max_step_size>0.004</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+      <real_time_update_rate>250</real_time_update_rate>
+    </physics>
+
+    <!-- Required Gazebo systems -->
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-contact-system" name="gz::sim::systems::Contact"/>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+    <plugin filename="gz-sim-air-pressure-system" name="gz::sim::systems::AirPressure"/>
+    <plugin filename="gz-sim-air-speed-system" name="gz::sim::systems::AirSpeed"/>
+    <plugin filename="gz-sim-apply-link-wrench-system" name="gz::sim::systems::ApplyLinkWrench"/>
+    <!-- REQUIRED by current PX4 gz_bridge: field in tesla, sensor frame. Without these two
+         lines PX4 reads the compass in "legacy mode", gets the wrong heading and flies away.
+         (Copied from PX4-Autopilot/src/modules/simulation/gz_bridge/server.config.) -->
+    <plugin filename="gz-sim-magnetometer-system" name="gz::sim::systems::Magnetometer">
+      <use_units_gauss>false</use_units_gauss>
+      <use_earth_frame_ned>false</use_earth_frame_ned>
+    </plugin>
+    <plugin filename="gz-sim-navsat-system" name="gz::sim::systems::NavSat"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+
+    <gravity>0 0 -9.8066</gravity>
+    <magnetic_field>6.0e-06 2.3e-05 -4.2e-05</magnetic_field>
+    <atmosphere type="adiabatic"/>
+
+    <scene>
+      <grid>false</grid>
+      <ambient>0.6 0.6 0.6 1</ambient>
+      <background>0.7 0.8 0.9 1</background>
+      <shadows>true</shadows>
+    </scene>
+
+    <!-- Geo-reference: ties Gazebo ENU to GPS. Keep equal to PX4's home. -->
+    <spherical_coordinates>
+      <surface_model>EARTH_WGS84</surface_model>
+      <world_frame_orientation>ENU</world_frame_orientation>
+      <latitude_deg>47.397971057728974</latitude_deg>
+      <longitude_deg>8.546163739800146</longitude_deg>
+      <elevation>488.0</elevation>
+    </spherical_coordinates>
+
+    <light name="sun" type="directional">
+      <pose>0 0 100 0 0 0</pose>
+      <cast_shadows>true</cast_shadows>
+      <intensity>1</intensity>
+      <direction>-0.5 0.1 -0.9</direction>
+      <diffuse>0.9 0.9 0.9 1</diffuse>
+      <specular>0.3 0.3 0.3 1</specular>
+    </light>
+
+    <!-- Flat ground, muted green so the targets stand out -->
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry><plane><normal>0 0 1</normal><size>500 500</size></plane></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><plane><normal>0 0 1</normal><size>500 500</size></plane></geometry>
+          <material>
+            <ambient>0.35 0.45 0.30 1</ambient>
+            <diffuse>0.35 0.45 0.30 1</diffuse>
+            <specular>0.0 0.0 0.0 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!--
+      MAIN TARGET: 4 m x 4 m red pad with a 1.2 m white centre square.
+      Centre of the pad == the point to compare against the estimated GPS.
+      Pad is 2 cm thick; top surface at z = 0.02, so ground-plane error is negligible.
+    -->
+    <model name="target_red">
+      <static>true</static>
+      <pose>30 10 0.01 0 0 0</pose>
+      <link name="link">
+        <visual name="pad">
+          <geometry><box><size>4 4 0.02</size></box></geometry>
+          <material>
+            <ambient>0.9 0.05 0.05 1</ambient><diffuse>0.9 0.05 0.05 1</diffuse>
+            <specular>0 0 0 1</specular>
+          </material>
+        </visual>
+        <visual name="centre_mark">
+          <pose>0 0 0.011 0 0 0</pose>
+          <geometry><box><size>1.2 1.2 0.002</size></box></geometry>
+          <material>
+            <ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse>
+            <specular>0 0 0 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Distractor: blue pad (should NOT be selected by the red-colour detector) -->
+    <model name="decoy_blue">
+      <static>true</static>
+      <pose>-20 25 0.01 0 0 0.4</pose>
+      <link name="link">
+        <visual name="pad">
+          <geometry><box><size>3 3 0.02</size></box></geometry>
+          <material>
+            <ambient>0.05 0.1 0.9 1</ambient><diffuse>0.05 0.1 0.9 1</diffuse>
+            <specular>0 0 0 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Long-range target for max-distance / geofence tests -->
+    <model name="target_far">
+      <static>true</static>
+      <pose>60 -40 0.01 0 0 0</pose>
+      <link name="link">
+        <visual name="pad">
+          <geometry><box><size>4 4 0.02</size></box></geometry>
+          <material>
+            <ambient>0.9 0.05 0.05 1</ambient><diffuse>0.9 0.05 0.05 1</diffuse>
+            <specular>0 0 0 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+  </world>
+</sdf>

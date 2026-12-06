@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Follower drone for this project: PX4's x500 + an INSPECTION camera.
+  The camera looks forward and 45 deg down. During the inspection circle the follower is
+  8-13 m up, 6 m from the target and faces it, so the target is ~50-65 deg below the
+  horizon: near the image centre (vertical field of view about +-42 deg around 45 deg).
+  640x480 at 10 Hz keeps three cameras light on a laptop.
+  Spawned by sim/scripts/launch_dual_sitl.sh; PX4 attaches to it (PX4_GZ_MODEL_NAME).
+-->
+<sdf version='1.9'>
+  <model name='x500_inspect_cam'>
+    <self_collide>false</self_collide>
+    <include merge='true'>
+      <uri>x500</uri>
+    </include>
+    <link name="camera_link">
+      <pose>0.12 0 0.22 0 0.7854 0</pose>
+      <inertial>
+        <mass>0.050</mass>
+        <inertia>
+          <ixx>0.00004</ixx><ixy>0</ixy><ixz>0</ixz>
+          <iyy>0.00004</iyy><iyz>0</iyz><izz>0.00004</izz>
+        </inertia>
+      </inertial>
+      <visual name="housing">
+        <geometry><box><size>0.02 0.04 0.04</size></box></geometry>
+      </visual>
+      <sensor name="camera" type="camera">
+        <gz_frame_id>camera_link</gz_frame_id>
+        <camera>
+          <horizontal_fov>1.74</horizontal_fov>
+          <image>
+            <width>640</width>
+            <height>480</height>
+          </image>
+          <clip>
+            <near>0.1</near>
+            <far>500</far>
+          </clip>
+        </camera>
+        <always_on>1</always_on>
+        <update_rate>10</update_rate>
+        <visualize>true</visualize>
+      </sensor>
+    </link>
+    <joint name="CameraJoint" type="fixed">
+      <parent>base_link</parent>
+      <child>camera_link</child>
+    </joint>
+  </model>
+</sdf>
