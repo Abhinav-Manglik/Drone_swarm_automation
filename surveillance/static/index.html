@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Surveillance modes · detection, crowd, drones</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #151b23; --panel2: #1b222c; --line: #2a3340; --text: #dfe6ee; --dim: #8b98a8;
+    --ok: #3fb950; --acc: #58a6ff; --bad: #f85149; --low: #58a6ff; --medium: #f0a020; --high: #f85149; --move: #f85149;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 14px;
+    background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 3; }
+  header h1 { font-size: 15px; margin: 0 8px 0 0; font-weight: 600; }
+  label.ctl { display: flex; align-items: center; gap: 6px; color: var(--dim); font-size: 12px; font-weight: 600; }
+  select, input[type=range] { background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 4px 8px; font: inherit; }
+  select#mode { font-weight: 700; border-color: var(--acc); }
+  .chip { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 11px; font-weight: 600;
+    background: var(--panel2); border: 1px solid var(--line); color: var(--dim); white-space: nowrap; }
+  .chip.on { color: #fff; background: #1f6f3a; border-color: #2c8a4b; }
+  .chip.mode { color: #0d1117; background: var(--acc); border-color: var(--acc); }
+  .grow { flex: 1; }
+  main { padding: 12px 14px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--dim); margin: 0 0 8px; font-weight: 600; }
+  .muted { color: var(--dim); }
+  .warn { background: #3a2a10; border: 1px solid #7a5a1a; color: #f2cc60; border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; }
+  .err { background: #3a1416; border-color: #7a2a2a; color: #ffb3ad; }
+  .grid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(360px, 1fr); gap: 12px; }
+  .view img { width: 100%; border-radius: 6px; display: block; background: #000; min-height: 200px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+  th { text-align: left; color: var(--dim); font-weight: 600; padding: 5px 6px; border-bottom: 1px solid var(--line); }
+  td { padding: 5px 6px; border-bottom: 1px solid #202834; vertical-align: top; }
+  .gps { font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; white-space: nowrap; }
+  .badge { padding: 1px 8px; border-radius: 9px; font-size: 11px; font-weight: 700; color: #0d1117; white-space: nowrap; }
+  .b-low { background: var(--low); } .b-medium { background: var(--medium); } .b-high { background: var(--high); color: #fff; }
+  .b-move { background: var(--move); color: #fff; } .b-stop { background: #6e7681; color: #fff; } .b-ok { background: var(--ok); }
+  .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 10px; }
+  .kpi { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  .kpi .v { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .kpi .l { color: var(--dim); font-size: 11px; }
+  .level { border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; display: flex; align-items: center; gap: 12px;
+    border: 1px solid var(--line); background: var(--panel2); }
+  .level .name { font-size: 20px; font-weight: 800; text-transform: uppercase; }
+  .level.low { border-color: var(--low); } .level.low .name { color: var(--low); }
+  .level.medium { border-color: var(--medium); } .level.medium .name { color: var(--medium); }
+  .level.high { border-color: var(--high); background: #2a1416; } .level.high .name { color: var(--high); }
+  .f { font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; background: var(--bg); border: 1px solid var(--line);
+    border-radius: 6px; padding: 6px 8px; white-space: pre-wrap; margin: 6px 0; }
+  a { color: var(--acc); }
+  /* popups */
+  #pops { position: fixed; top: 58px; right: 14px; width: 360px; z-index: 5; display: flex; flex-direction: column; gap: 10px; }
+  .pop { background: var(--panel); border: 1px solid var(--line); border-left: 6px solid var(--low); border-radius: 8px;
+    padding: 10px 12px; box-shadow: 0 8px 24px rgba(0,0,0,.5); animation: in .25s ease-out; }
+  .pop.warning { border-left-color: var(--medium); }
+  .pop.critical { border-left-color: var(--high); background: #2a1416; }
+  .pop h3 { margin: 0 0 6px; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+  .pop table td { border: none; padding: 1px 4px 1px 0; }
+  .pop .act { margin: 6px 0; font-weight: 600; }
+  .pop button { background: var(--panel2); border: 1px solid var(--line); color: var(--text); border-radius: 5px; padding: 3px 12px;
+    font: inherit; cursor: pointer; }
+  .pop button:hover { border-color: var(--acc); }
+  @keyframes in { from { transform: translateX(30px); opacity: 0; } to { transform: none; opacity: 1; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Surveillance</h1>
+  <label class="ctl">Detection mode <select id="mode"></select></label>
+  <span class="chip mode" id="active">…</span>
+  <label class="ctl">Camera / source <select id="source"></select></label>
+  <label class="ctl" id="confbox">Confidence ≥ <input type="range" id="conf" min="0.05" max="0.95" step="0.05"><span id="confv"></span></label>
+  <span class="grow"></span>
+  <span class="chip" id="gs">ground station</span>
+  <span class="chip" id="fps">–</span>
+</header>
+<div id="pops"></div>
+<main>
+  <div id="warn"></div>
+  <div class="grid">
+    <section class="view">
+      <h2 id="viewtitle">Live view</h2>
+      <img id="img" alt="">
+      <div class="muted" id="viewnote" style="margin-top:6px"></div>
+    </section>
+    <div id="panel"></div>
+  </div>
+  <section>
+    <h2>Models (read from the model files)</h2>
+    <div id="models"></div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const f7 = v => v == null ? '–' : Number(v).toFixed(7);
+const S = { st: null, frames: -1, busy: false, shown: new Set(), dismissed: new Set() };
+
+async function post(url, body) {
+  await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  poll();
+}
+$('mode').onchange = e => post('/api/mode', { mode: e.target.value });
+$('source').onchange = e => post('/api/source', { source: e.target.value });
+$('conf').oninput = e => { $('confv').textContent = Number(e.target.value).toFixed(2); };
+$('conf').onchange = e => post('/api/conf', { mode: S.st.mode, conf: Number(e.target.value) });
+
+function fillSelect(sel, items, cur) {
+  const sig = items.map(i => i.key + i.label).join('|');
+  if (sel.dataset.sig !== sig) {
+    sel.innerHTML = items.map(i => `<option value="${esc(i.key)}">${esc(i.label)}</option>`).join('');
+    sel.dataset.sig = sig;
+  }
+  if (document.activeElement !== sel) sel.value = cur;
+}
+
+function render(st) {
+  const modeInfo = st.modes.find(m => m.key === st.mode) || {};
+  fillSelect($('mode'), st.modes, st.mode);
+  fillSelect($('source'), st.sources, st.source);
+  $('active').textContent = 'Active: ' + (modeInfo.label || st.mode);
+  const isPads = modeInfo.kind === 'existing';
+  $('confbox').style.display = isPads ? 'none' : '';
+  if (!isPads && document.activeElement !== $('conf')) { $('conf').value = modeInfo.conf; $('confv').textContent = Number(modeInfo.conf).toFixed(2); }
+  $('gs').textContent = st.ground_station ? 'ground station: live' : 'ground station: offline';
+  $('gs').className = 'chip' + (st.ground_station ? ' on' : '');
+  const src = st.sources.find(s => s.key === st.source) || {};
+  $('fps').textContent = `${src.connected ? 'camera connected' : 'no frames'} · ${st.fps} frames/s analysed`;
+  const R = st.result || {};
+  let w = '';
+  if (st.error) w += `<div class="warn err">Pipeline error: ${esc(st.error)}</div>`;
+  if (R.warning) w += `<div class="warn">${esc(R.warning)}</div>`;
+  if (!src.connected && !isPads) w += `<div class="warn">No frames from “${esc(src.label)}”. Start a simulation (e.g. sim/scripts/run_surveillance.sh) or pick a video source.</div>`;
+  $('warn').innerHTML = w;
+  if (st.has_image && st.frames !== S.frames) { S.frames = st.frames; $('img').src = '/frame.jpg?' + st.frames; }
+  $('img').style.display = st.has_image ? '' : 'none';
+  $('viewtitle').textContent = `Live view · ${src.label || ''}`;
+  $('viewnote').innerHTML = R.model ? `Model <b>${esc(R.model)}</b> · classes ${esc((R.classes_used || []).join(', '))} · confidence ≥ ${R.conf} · ` +
+     `${esc(R.position_note || '')}${R.drone_alt_m != null ? ` · drone at ${R.drone_alt_m} m` : ''}` : '';
+  $('panel').innerHTML = isPads ? padsPanel(R) : modeInfo.kind === 'moving' ? movingPanel(R) : modeInfo.kind === 'people' ? peoplePanel(R) : '';
+  $('models').innerHTML = `<table><tr><th>Model</th><th>File</th><th>Present</th><th>Classes</th><th>Use</th></tr>` +
+    st.models.map(m => `<tr><td>${esc(m.key)}</td><td class="gps">${esc(m.weights)}</td>
+      <td>${m.exists ? '<span class="badge b-ok">yes</span>' : '<span class="badge b-stop">not yet</span>'}</td>
+      <td>${m.classes ? esc(m.classes.length > 8 ? m.classes.slice(0, 8).join(', ') + ` … (${m.classes.length})` : m.classes.join(', ')) : '<span class="muted">loaded when used</span>'}</td>
+      <td class="muted">${esc(m.note)}</td></tr>`).join('') + '</table>';
+  popups(st);
+}
+
+function padsPanel(R) {
+  const T = R.targets || [];
+  return `<section><h2>PADS · the existing mission detector</h2>
+    <p>${esc(R.note || '')}</p>
+    <p class="muted">Red pads: colour detector. <code>TARGETS=vehicles</code>: the trained vehicle YOLO. Full views:
+      <a href="http://127.0.0.1:8080/" target="_blank">live map (8080)</a> ·
+      <a href="http://127.0.0.1:8090/" target="_blank">follower YOLO dashboard (8090)</a></p>
+    ${R.mission_live ? `<p>Mission: <b>${R.mission?.inspected ?? 0} / ${R.mission?.total ?? 0}</b> targets inspected · phase ${esc(R.mission?.phase || '')}</p>` :
+      '<p class="muted">No mission running (the ground station is offline).</p>'}
+    ${T.length ? `<table><tr><th>#</th><th>Label</th><th>State</th><th>Follower</th><th>GPS</th></tr>` +
+      T.map(t => `<tr><td>${t.id}</td><td>${esc(t.label)}</td><td>${esc(t.state)}</td><td>${esc(t.follower || '–')}</td>
+      <td class="gps">${f7(t.lat)}, ${f7(t.lon)}</td></tr>`).join('') + '</table>' : ''}</section>`;
+}
+
+function movingPanel(R) {
+  const T = R.tracks || [];
+  const truth = R.truth ? `<p class="muted">Simulator check: ${R.truth.state_correct} / ${R.truth.matched} vehicles in view have the right moving/stopped state.</p>` : '';
+  return `<section><h2>Moving vehicles</h2>
+    <div class="kpis"><div class="kpi"><div class="v" style="color:var(--move)">${R.moving_now ?? 0}</div><div class="l">moving now</div></div>
+      <div class="kpi"><div class="v">${R.stopped_now ?? 0}</div><div class="l">stopped now</div></div>
+      <div class="kpi"><div class="v">${R.unique_moving ?? 0} / ${R.unique_vehicles ?? 0}</div><div class="l">vehicle tracks so far: moving / all
+        <br>(a vehicle that leaves the view and comes back is a new track)</div></div></div>
+    <div class="f">ground position of each box (drone pose) → tracked from frame to frame
+speed = distance moved over the last second / time;  ${esc(R.rule || '')}</div>
+    ${truth}
+    <table><tr><th>Track</th><th>State</th><th>Speed</th><th>Heading</th><th>GPS</th><th>Truth</th></tr>
+    ${T.map(x => `<tr><td>#${x.id}</td><td>${!x.measured ? '<span class="badge b-low">measuring</span>' : x.moving ? '<span class="badge b-move">MOVING</span>' : '<span class="badge b-stop">stopped</span>'}</td>
+      <td>${x.speed_mps.toFixed(1)} m/s <span class="muted">(${x.speed_kmh} km/h)</span></td><td>${x.heading_deg == null ? '–' : x.heading_deg + '°'}</td>
+      <td class="gps">${f7(x.lat)}, ${f7(x.lon)}</td>
+      <td class="muted">${x.truth ? `${esc(x.truth.name)}: ${x.truth.moving ? x.truth.speed_mps + ' m/s' : 'parked'} ${!x.measured ? '' : x.truth.moving === x.moving ? '✓' : '✗'}` : '–'}</td></tr>`).join('')}
+    </table>${T.length ? '' : '<p class="muted">No confirmed vehicle in view.</p>'}</section>`;
+}
+
+function peoplePanel(R) {
+  const C = R.crowd, D = R.deployment;
+  if (!C) return '<section><h2>People</h2><p class="muted">Waiting for frames…</p></section>';
+  const pend = C.candidate !== C.level ? `<div class="muted">changing to <b>${esc(C.candidate)}</b> if it holds (${C.pending_since_s ?? 0} s of ${R.thresholds.dwell_s} s)</div>` : '';
+  const lv = R.thresholds.levels.map(l => `<tr><td><span class="badge b-${l.name}">${l.name}</span></td>
+     <td>${l.people.enter} / ${l.people.leave}</td><td>${l.density_per_100m2.enter} / ${l.density_per_100m2.leave}</td></tr>`).join('');
+  const N = (S.st.notifications || []).slice().reverse().slice(0, 6);
+  return `<section><h2>People · crowd analysis</h2>
+    <div class="level ${C.level}"><div><div class="muted">Crowd condition</div><div class="name">${esc(C.level)} crowd</div>${pend}</div>
+      <span class="grow"></span><div style="text-align:right"><div class="muted">Recommended drones</div>
+      <div style="font-size:26px;font-weight:800">${D.recommended}</div><div class="muted">${D.fleet_source.startsWith('ground station') ? `${D.deployed} deployed · ${D.additional_needed} more needed` : 'deployed: unknown (ground station offline)'}</div></div></div>
+    <div class="kpis"><div class="kpi"><div class="v">${C.people}</div><div class="l">unique people (last ${C.window_s} s)</div></div>
+      <div class="kpi"><div class="v">${C.visible}</div><div class="l">in view now (${C.raw_detections} boxes)</div></div>
+      <div class="kpi"><div class="v">${C.density_per_100m2.toFixed(2)}</div><div class="l">people / 100 m² in view</div></div></div>
+    <div class="f">people   = unique tracked people seen in the last ${C.window_s} s (all-time unique: ${C.unique_total})
+density  = ${C.visible} in view / ${C.view_area_m2} m² ground in view × 100 = ${C.density_per_100m2.toFixed(2)} per 100 m²
+crowd area = hull of the people + ${S.cfgMargin ?? 5} m = ${C.crowd_area_m2} m²  (${C.density_area_per_100m2} per 100 m²)
+drones   = max(level ${D.by_level}, people ${D.by_people}, coverage ${D.by_coverage}) = ${D.uncapped}${D.capped ? ` → capped to the fleet (${D.fleet_size})` : ''}</div>
+    <p class="muted">${esc(D.mode)}. Fleet: ${D.fleet_size} drones (${esc(D.fleet_source)}), ${D.deployed} flying.</p>
+    <table><tr><th>Level</th><th>People enter / leave</th><th>Density /100 m² enter / leave</th></tr>${lv}</table>
+    <h2 style="margin-top:12px">Notifications</h2>
+    ${N.length ? '<table><tr><th>Time</th><th>Level</th><th>People</th><th>Drones</th><th></th></tr>' + N.map(n => `<tr><td>${new Date(n.ts * 1000).toLocaleTimeString()}</td>
+      <td><span class="badge b-${n.level}">${n.level}</span></td><td>${n.people}</td><td>${n.recommended} rec. / ${n.deployed} dep.</td>
+      <td class="muted">${n.acked ? 'dismissed' : n.superseded ? 'superseded' : 'open'}</td></tr>`).join('') + '</table>' : '<p class="muted">None yet.</p>'}
+  </section>`;
+}
+
+function popups(st) {
+  const open = (st.notifications || []).filter(n => !n.acked && !n.superseded && !S.dismissed.has(n.id));
+  const sig = open.map(n => n.id).join(',');
+  if (sig === S.popSig) return;
+  S.popSig = sig;
+  $('pops').innerHTML = open.map(n => `<div class="pop ${n.severity}">
+    <h3><span class="badge b-${n.level}">${esc(n.level.toUpperCase())}</span> ${n.level === 'high' ? '⚠ High crowd' : n.level === 'medium' ? 'Medium crowd' : 'Low crowd'}</h3>
+    <table><tr><td class="muted">Mode</td><td>${esc(n.mode)}</td></tr>
+      <tr><td class="muted">People detected</td><td><b>${n.people}</b> unique (${n.people_in_view} in view, ${n.density_per_100m2}/100 m²)</td></tr>
+      <tr><td class="muted">Crowd</td><td>${esc(n.level)}</td></tr>
+      <tr><td class="muted">Drones</td><td><b>${n.recommended}</b> recommended · ${n.note && n.action.includes('unknown') ? 'deployed unknown' : n.deployed + ' deployed'}</td></tr>
+      <tr><td class="muted">Time</td><td>${new Date(n.ts * 1000).toLocaleString()}</td></tr></table>
+    <div class="act">${esc(n.action)}</div>
+    <div class="muted" style="font-size:11px">${esc(n.note)}</div>
+    <div style="margin-top:6px"><button onclick="ack(${n.id})">Dismiss</button></div></div>`).join('');
+}
+function ack(id) { S.dismissed.add(id); post('/api/ack', { id }); }
+
+async function poll() {
+  if (S.busy) return;
+  S.busy = true;
+  try { S.st = await (await fetch('/api/state')).json(); render(S.st); }
+  catch (e) { $('warn').innerHTML = '<div class="warn err">Surveillance server not reachable.</div>'; }
+  finally { S.busy = false; }
+}
+setInterval(poll, 700);
+poll();
+</script>
+</body>
+</html>

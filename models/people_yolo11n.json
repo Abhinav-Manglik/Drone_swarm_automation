@@ -1,0 +1,15 @@
+{
+  "weights": "models/people_yolo11n.pt",
+  "start_weights": "models/yolo11n.pt",
+  "data": "datasets/people/data.yaml",
+  "epochs": 10,
+  "imgsz": 1280,
+  "train_minutes": 59.1,
+  "all": {
+    "precision": 0.9125,
+    "recall": 0.8742,
+    "mAP50": 0.9309,
+    "mAP50-95": 0.6056
+  },
+  "run_dir": "runs/detect/people"
+}
