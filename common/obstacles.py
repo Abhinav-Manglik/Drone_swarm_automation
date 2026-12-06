@@ -115,6 +115,7 @@ class ObstacleMap:
         self.lat0, self.lon0 = origin_lat, origin_lon
         self.obstacles = list(obstacles)
         self.h_margin, self.v_margin = h_margin, v_margin
+        self.ground: List[dict] = []                  # roads, car parks, ponds (map page only)
         # local metres per degree (flat-earth approximation, fine over a few hundred metres)
         self._m_lat = haversine_m(origin_lat, origin_lon, origin_lat + 0.001, origin_lon) / 0.001
         self._m_lon = haversine_m(origin_lat, origin_lon, origin_lat, origin_lon + 0.001) / 0.001
@@ -129,7 +130,9 @@ class ObstacleMap:
                                 height=float(o["height"]), shape=o["shape"],
                                 size_e=float(o.get("size_e", 0)), size_n=float(o.get("size_n", 0)),
                                 yaw_deg=float(o.get("yaw_deg", 0)), radius=float(o.get("radius", 0))))
-        return cls(data["origin"]["lat"], data["origin"]["lon"], obs, **kw)
+        om = cls(data["origin"]["lat"], data["origin"]["lon"], obs, **kw)
+        om.ground = list(data.get("ground", []))     # flat features (roads...): drawn, never avoided
+        return om
 
     # coordinates
     def to_local(self, lat: float, lon: float) -> Pt:

@@ -16,6 +16,13 @@ sim/logs/
 # Third-party reference repo (has its own git history; clone it from GitHub if needed)
 PX4-ROS2-Gazebo-YOLOv8/
 
+# Leader camera images for YOLO training (sim/scripts/collect_images.sh) - large, regenerable
+saved_images/
+
+# Vehicles world: regenerated for every seed by sim/worlds/make_vehicles.py
+sim/worlds/inspection_vehicles.sdf
+sim/worlds/inspection_vehicles_*.json
+
 # YOLO / ML artifacts (item 9): weights, training runs, generated datasets
 *.pt
 *.onnx
@@ -28,3 +35,6 @@ datasets/
 .idea/
 *.swp
 .env
+
+# Ultralytics settings/cache kept inside the project (tools/train_yolo.py)
+.ultralytics/

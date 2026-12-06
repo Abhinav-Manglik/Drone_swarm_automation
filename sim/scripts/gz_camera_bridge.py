@@ -16,6 +16,10 @@ Wire format, per frame (all big-endian):
     4 bytes  channels (uint32, 3 = RGB, 4 = RGBA)
     4 bytes  payload length (uint32)
     N bytes  pixel data, row-major, RGB(A) order
+With --with-pose the magic is b"GZIP" and 64 more bytes follow the header (before the pixels):
+    8 doubles  sim time of the image (s), drone model position x y z (m, world ENU) and
+               orientation qw qx qy qz: Gazebo's TRUE pose of the drone when the image was
+               rendered (exact labels for the YOLO dataset, tools/auto_label.py)
 
 Run (normally started for you by launch_dual_sitl.sh):
     source ~/PX4-Autopilot/.venv/bin/px4-gz-env.sh
@@ -39,7 +43,9 @@ except ImportError as exc:  # pragma: no cover - only meaningful inside the pixi
              "source ~/PX4-Autopilot/.venv/bin/px4-gz-env.sh && \"$CONDA_PREFIX/bin/python\" ...")
 
 HEADER = struct.Struct(">4sIIII")
+POSE = struct.Struct(">8d")
 MAGIC = b"GZIM"
+MAGIC_POSE = b"GZIP"
 RGBA_INT8 = 4  # gz.msgs.PixelFormatType
 
 
@@ -48,7 +54,7 @@ class Latest:
 
     def __init__(self):
         self.cond = threading.Condition()
-        self.frame = None  # (w, h, c, bytes)
+        self.frame = None  # (w, h, c, bytes, sim stamp)
         self.seq = 0
 
     def put(self, frame):
@@ -73,7 +79,48 @@ def find_topic(node: Node, model_hint: str, timeout_s: float, strict: bool = Fal
     raise SystemExit("No Gazebo camera image topic found (is the leader spawned?). Try: gz topic -l | grep image")
 
 
-def serve_client(conn: socket.socket, latest: Latest, max_fps: float) -> None:
+class PoseBuffer:
+    """Recent true poses of one model (from /world/<w>/dynamic_pose/info), looked up by sim time."""
+
+    def __init__(self, model: str):
+        self.model = model
+        self.lock = threading.Lock()
+        self.buf = []          # (t, x, y, z, qw, qx, qy, qz), increasing t
+
+    def on_poses(self, msg) -> None:
+        t = msg.header.stamp.sec + msg.header.stamp.nsec * 1e-9
+        for p in msg.pose:
+            if p.name == self.model:
+                row = (t, p.position.x, p.position.y, p.position.z,
+                       p.orientation.w, p.orientation.x, p.orientation.y, p.orientation.z)
+                with self.lock:
+                    self.buf.append(row)
+                    if len(self.buf) > 2000:
+                        del self.buf[:1000]
+                return
+
+    def at(self, t: float, max_gap: float = 0.05):
+        """Pose at sim time t (linear interpolation; quaternion nlerp), or None if not known yet."""
+        with self.lock:
+            b = list(self.buf[-400:])
+        if not b or t > b[-1][0] + max_gap or t < b[0][0] - max_gap:
+            return None
+        if t >= b[-1][0]:
+            return b[-1]
+        if t <= b[0][0]:
+            return b[0]
+        i = next(k for k in range(len(b) - 1, 0, -1) if b[k - 1][0] <= t)
+        a, c = b[i - 1], b[i]
+        f = (t - a[0]) / (c[0] - a[0]) if c[0] > a[0] else 0.0
+        q1, q2 = a[4:], c[4:]
+        if sum(x * y for x, y in zip(q1, q2)) < 0:
+            q2 = tuple(-x for x in q2)
+        q = [x + f * (y - x) for x, y in zip(q1, q2)]
+        nq = sum(x * x for x in q) ** 0.5 or 1.0
+        return (t,) + tuple(a[k] + f * (c[k] - a[k]) for k in (1, 2, 3)) + tuple(x / nq for x in q)
+
+
+def serve_client(conn: socket.socket, latest: Latest, max_fps: float, poses=None) -> None:
     last_seq, min_dt = -1, 1.0 / max_fps
     try:
         while True:
@@ -82,9 +129,19 @@ def serve_client(conn: socket.socket, latest: Latest, max_fps: float) -> None:
                 latest.cond.wait_for(lambda: latest.seq != last_seq, timeout=5.0)
                 if latest.frame is None or latest.seq == last_seq:
                     continue
-                w, h, c, data = latest.frame
+                w, h, c, data, stamp = latest.frame
                 last_seq = latest.seq
-            conn.sendall(HEADER.pack(MAGIC, w, h, c, len(data)) + data)
+            pose = None
+            if poses is not None:
+                for _ in range(10):                  # the pose message may arrive a little later
+                    pose = poses.at(stamp)
+                    if pose is not None or poses.buf and poses.buf[-1][0] >= stamp:
+                        break
+                    time.sleep(0.005)
+            if pose is not None:
+                conn.sendall(HEADER.pack(MAGIC_POSE, w, h, c, len(data)) + POSE.pack(stamp, *pose[1:]) + data)
+            else:
+                conn.sendall(HEADER.pack(MAGIC, w, h, c, len(data)) + data)
             time.sleep(max(0.0, min_dt - (time.time() - t0)))
     except (BrokenPipeError, ConnectionResetError):
         pass
@@ -123,6 +180,8 @@ def main() -> None:
     ap.add_argument("--max-fps", type=float, default=15.0)
     ap.add_argument("--discover-timeout", type=float, default=60.0)
     ap.add_argument("--strict", action="store_true", help="only use a topic of --model-hint's model")
+    ap.add_argument("--with-pose", action="store_true",
+                    help="attach Gazebo's true pose of the --model-hint model to every frame (GZIP frames)")
     args = ap.parse_args()
 
     node = Node()
@@ -132,7 +191,21 @@ def main() -> None:
     def on_image(msg: Image) -> None:
         c = 4 if msg.pixel_format_type == RGBA_INT8 else 3
         if len(msg.data) == msg.width * msg.height * c:
-            latest.put((msg.width, msg.height, c, bytes(msg.data)))
+            stamp = msg.header.stamp.sec + msg.header.stamp.nsec * 1e-9
+            latest.put((msg.width, msg.height, c, bytes(msg.data), stamp))
+
+    poses = None
+    if args.with_pose:
+        from gz.msgs10.pose_v_pb2 import Pose_V
+        pose_topic = ""
+        for _ in range(int(args.discover_timeout)):
+            pose_topic = next((t for t in node.topic_list() if t.endswith("/dynamic_pose/info")), "")
+            if pose_topic:
+                break
+            time.sleep(1.0)
+        if not pose_topic or not node.subscribe(Pose_V, pose_topic, (poses := PoseBuffer(args.model_hint)).on_poses):
+            sys.exit("--with-pose: no /world/<name>/dynamic_pose/info topic")
+        print(f"[gz_camera_bridge] true pose of {args.model_hint} from {pose_topic}", flush=True)
 
     if not node.subscribe(Image, topic, on_image):
         sys.exit(f"Failed to subscribe to {topic}")
@@ -146,7 +219,7 @@ def main() -> None:
         conn, addr = srv.accept()
         conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         print(f"[gz_camera_bridge] client {addr} connected", flush=True)
-        threading.Thread(target=serve_client, args=(conn, latest, args.max_fps), daemon=True).start()
+        threading.Thread(target=serve_client, args=(conn, latest, args.max_fps, poses), daemon=True).start()
 
 
 if __name__ == "__main__":

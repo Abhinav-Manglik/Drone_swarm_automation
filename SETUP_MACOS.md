@@ -230,8 +230,16 @@ WORLD=inspection_town N_FOLLOWERS=2 CROSS_TEST=1 sim/scripts/run_mission.sh
 [leader]   F1: flew 345 m, air time 294.7 s, inspected 2, gave way 1x, 3 detour(s), landed
 [leader]   SAFETY: closest two drones came 3.5 m (F0-F1, 3.5 m sideways, 0.1 m vertical, at 28 s)
 ```
-Then the normal mission runs. To change the town, edit
-`OBSTACLES` in `sim/worlds/make_town.py` and run `.venv/bin/python sim/worlds/make_town.py`
+**City world** (the town plus roads, terrain, houses and more trees):
+```bash
+WORLD=inspection_city N_FOLLOWERS=2 sim/scripts/run_mission.sh
+```
+It adds 4 roads with white lane markings and edge lines, 2 grassy hills (6 m and 7 m),
+4 houses with pitched slate roofs, 5 street/car-park trees, a car park and a pond: 20 obstacles
+in all. Roads, car park and pond are flat (nothing to avoid) and appear on the live map; the
+drones treat each hill as a cylinder of its height and fly over it at cruise altitude.
+Then the normal mission runs. To change the town or the city, edit
+`OBSTACLES` (town), `CITY_EXTRA` / `CITY_GROUND` (city) in `sim/worlds/make_town.py` and run `.venv/bin/python sim/worlds/make_town.py`
 (keep obstacles below 22 m so the leader's 25 m survey stays clear).
 
 To collect them after a run (or open the two JSON files):
@@ -240,6 +248,64 @@ grep -E "SEARCH COMPLETE|   target #" sim/logs/leader.log
 grep -E "assign target|acknowledged|inspected by|LOST|taken back|progress|SAFETY" sim/logs/leader.log
 grep -E "accepted|REFUSED|re-aim|RADIO|LOST LINK|LANDED|route around|skipped|GIVE WAY|FAILURE|BATTERY" sim/logs/follower_*.log
 ```
+
+### YOLO training images (item 9): the leader's camera, labelled automatically
+
+Targets in this world are **parked vehicles** (hatchback, blue hatchback, pickup — Gazebo Fuel
+models by Nate Koenig/Open Robotics, see `sim/models/VEHICLE_MODELS_CREDITS.md` — plus sedan,
+SUV and van in random colours). **Fake targets** that are NOT targets: shipping container,
+dumpster, car-shaped tarp, flatbed trailer. Every seed gives a new random layout (positions,
+headings, colours, sun direction) in the city (roads, hills, buildings, trees).
+For training, 60% of the fake targets are painted in car colours (mostly white, silver, black,
+grey; `CAR_COLOURED_DECOYS=0.6`), so the detector cannot tell them apart by colour and has to
+learn their shape (missions use the normal colours).
+```bash
+sim/scripts/collect_images.sh                                   # 3 layouts, ~4-5 min each
+SEEDS="1 2 3 4 5 6" ALTITUDES="25 30 35" sim/scripts/collect_images.sh   # more data
+```
+Only the leader flies. It records from the moment it leaves the ground (climb, whole search,
+return, descent), one image every 0.5 s (`SAVE_EVERY`):
+`saved_images/<date>_seed<S>_alt<A>/frames/*.jpg` + `frames.jsonl` (pose of each image).
+
+**Follower-camera images (45 deg down, close up)**: the followers see vehicles from the side,
+6 m away, which the leader's straight-down images never show. This flies follower 1 around
+every vehicle and fake target (circles at 13 m and 8 m, like an inspection), ~13 min per layout:
+```bash
+VIEW=oblique SEEDS="6 7" sim/scripts/collect_images.sh   # saved_images/<date>_seed<S>_oblique/
+```
+
+**Labels (no hand labelling, no ML model):** Gazebo knows the exact 3-D box of every vehicle
+and fake target, and the camera bridge attaches Gazebo's *true* drone pose to every image.
+`tools/auto_label.py` projects each box into each image with the camera model; objects under
+a tree or behind a building are left out. Result, in YOLO format (class 0 = vehicle,
+1 = decoy): `datasets/vehicles/` (`images/`, `labels/`, `data.yaml`, `stats.json`) and
+**`datasets/vehicles/previews/`: images with the boxes drawn — look at a few.**
+Re-label any time (e.g. after more flights): `.venv/bin/python -m tools.auto_label`
+
+**Train the vehicle detector** (YOLO11n, Ultralytics, open source AGPL-3.0; starts from the
+COCO-pretrained `models/yolo11n.pt`, 10 epochs, ~25 min on the Mac's GPU for the leader images
+alone, about twice that with the follower images too):
+```bash
+.venv/bin/python -m tools.train_yolo
+.venv/bin/python -m tools.train_yolo --weights models/vehicles_yolo11n_v1.pt   # continue from a trained model
+```
+Result: `models/vehicles_yolo11n.pt` (+ `.json` with precision/recall/mAP) and the training
+graphs in `runs/detect/vehicles/` (`results.png`, `confusion_matrix.png`, `PR_curve.png`).
+Ultralytics' settings stay in `.ultralytics/` inside the project; nothing is downloaded.
+
+**Mission with vehicles as targets** (the leader finds them with the trained model; followers
+check their inspection photos with it too):
+* the leader detects vehicles AND fake targets, and a tracked object becomes a target only if
+  at least 60% of its detections say "vehicle" (`--target-labels vehicle --vote-frac 0.6`): a
+  container called a vehicle in a few frames is outvoted by the others;
+* a follower counts a vehicle in a photo only near the spot where the target must appear
+  (computed from its height and distance; drawn as a yellow cross), within 30% of half the image
+  width (`--target-max-off 0.3`): another car in the background does not count.
+```bash
+TARGETS=vehicles N_FOLLOWERS=2 sim/scripts/run_mission.sh
+```
+`SEED=N` picks another random layout (default 100: a layout never used for training),
+`VEHICLES=5 DECOYS=5` how many, `MODEL=...` other weights.
 
 ### Manual: 3 terminal tabs (to run each part yourself)
 Use **3 terminal tabs**. Always use the project's Python (`.venv/bin/python ...`), never

@@ -23,9 +23,14 @@
 #   SHOW=0 sim/scripts/run_mission.sh           # no camera window
 #   SEARCH_AREA=-40,-60,80,50 sim/scripts/run_mission.sh   # survey rectangle, m East/North of home
 #   WORLD=inspection_multi N_FOLLOWERS=2 sim/scripts/run_mission.sh  # 4 red pads, 2 followers
+#   TARGETS=vehicles N_FOLLOWERS=2 sim/scripts/run_mission.sh  # parked VEHICLES found by the trained
+#       YOLO model (models/vehicles_yolo11n.pt), fake targets ignored; SEED=N other layout,
+#       VEHICLES / DECOYS = how many (5 / 5)
 #
 #   Town with buildings / trees / lamp post (collision avoidance, same targets as inspection_multi):
 #   WORLD=inspection_town N_FOLLOWERS=2 sim/scripts/run_mission.sh
+#   City = town + roads, hills, houses, more trees, car park, pond:
+#   WORLD=inspection_city N_FOLLOWERS=2 sim/scripts/run_mission.sh
 #   ALT_SEP=0 puts all followers in the SAME altitude layer.
 #   CROSS_TEST=1 (needs N_FOLLOWERS=2): right after takeoff F0 and F1 fly crossing paths in the
 #   same layer; F1 must give way to F0 (drone-drone avoidance test), then the mission runs.
@@ -57,6 +62,19 @@ ALTITUDE="${ALTITUDE:-25}"
 SHOW="${SHOW:-1}"
 SEARCH="${SEARCH:-1}"
 SEARCH_AREA="${SEARCH_AREA:--40,-60,80,50}"
+TARGETS="${TARGETS:-pads}"              # pads = red pads (colour detector) | vehicles = YOLO
+if [[ "$TARGETS" == "vehicles" ]]; then
+  WORLD="${WORLD:-inspection_vehicles}"
+  SEED="${SEED:-100}"                     # layout of the vehicles world (100+: not in the training data)
+  MODEL="${MODEL:-models/vehicles_yolo11n.pt}"
+  [[ -f "$MODEL" ]] || { echo "No trained model $MODEL: run  .venv/bin/python -m tools.train_yolo" >&2; exit 1; }
+  if [[ "$WORLD" == "inspection_vehicles" ]]; then
+    "$PY" sim/worlds/make_vehicles.py --seed "$SEED" --vehicles "${VEHICLES:-5}" --decoys "${DECOYS:-5}" \
+      | sed 's/^/   /' || exit 1
+  fi
+elif [[ "$TARGETS" != "pads" ]]; then
+  echo "TARGETS must be pads or vehicles" >&2; exit 1
+fi
 WORLD="${WORLD:-inspection_world}"
 FAIL_FOLLOWER="${FAIL_FOLLOWER:-0}"     # 0 = no radio-failure test
 FAIL_AT="${FAIL_AT:-assign}"
@@ -137,6 +155,7 @@ for (( i = 0; i < N_FOLLOWERS; i++ )); do
   # Follower i's camera bridge: tcp 5602+i (launch_dual_sitl.sh); photos -> sim/logs/inspections/
   [[ "$FOLLOWER_CAMERA" == "1" ]] && ARGS+=(--camera "tcp:$(( 5602 + i ))" --photo-dir "$LOG/inspections")
   [[ "$FOLLOWER_CAMERA" == "1" && "$SHOW" == "1" ]] && ARGS+=(--show)   # live camera window
+  [[ "$FOLLOWER_CAMERA" == "1" && "$TARGETS" == "vehicles" ]] && ARGS+=(--target-model "$MODEL")
   # Crossing test: X-shaped paths through (-12, 3) m (clear of the town's obstacles at 15 m)
   if [[ "$CROSS_TEST" == "1" ]]; then
     (( i == 0 )) && ARGS+=(--cross-test "-27,13;3,-7")
@@ -184,7 +203,14 @@ for (( i = 0; i < N_FOLLOWERS; i++ )); do
   done
 done
 
-LEADER_ARGS=(--detector color --altitude "$ALTITUDE" --truth-file "$TRUTH_FILE"
+if [[ "$TARGETS" == "vehicles" ]]; then
+  # trained YOLO model, class 0 (vehicle) only: fake targets (class 1) are ignored
+  DETECTOR_ARGS=(--detector yolo --model "$MODEL" --target-labels vehicle --conf 0.5 --imgsz 960 --merge-m 4)
+  say "     Targets: VEHICLES (YOLO $MODEL), fake targets ignored; layout seed $SEED"
+else
+  DETECTOR_ARGS=(--detector color)
+fi
+LEADER_ARGS=("${DETECTOR_ARGS[@]}" --altitude "$ALTITUDE" --truth-file "$TRUTH_FILE"
              --summary-json "$LOG/search_summary.json"
              --mission --mission-json "$LOG/mission_summary.json" --alt-sep "$ALT_SEP")
 [[ -n "$OBSTACLES" ]] && LEADER_ARGS+=(--obstacles "$OBSTACLES")

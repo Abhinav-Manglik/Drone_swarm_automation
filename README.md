@@ -19,11 +19,23 @@ leader/                search flight + camera -> detect/track -> georeference ->
 follower/              one program per drone: heartbeat, own safety check (accept/refuse),
                        fly + inspect, report result, lost-link failsafe; allocation.py;
                        inspection_camera.py: photo + red-target check at every circle point
-sim/models/            x500_inspect_cam: follower drone with a camera tilted 45 deg down
+sim/models/            x500_inspect_cam: follower drone with a camera tilted 45 deg down;
+                       hatchback, hatchback_blue, pickup: vehicle targets (Gazebo Fuel, credits file)
 sim/worlds/            inspection_world.sdf (2 red pads + decoy), inspection_multi.sdf (4 red pads),
                        inspection_town.sdf (same 4 pads + 3 buildings, 5 trees, a lamp post;
-                       generated with the obstacle map by make_town.py) + ground-truth JSON for each
-sim/scripts/           run_mission.sh (whole mission, one command), launch_dual_sitl.sh, stop_all.sh
+                       generated with the obstacle map by make_town.py),
+                       inspection_city.sdf (the town + 4 roads with lane markings, 2 hills, 4 houses
+                       with pitched roofs, 5 more trees, a car park and a pond; also make_town.py)
+                       + ground-truth JSON for each
+                       inspection_vehicles.sdf (make_vehicles.py --seed N: the city with parked
+                       vehicles as targets + fake targets, random layout per seed; YOLO dataset)
+sim/scripts/           run_mission.sh (whole mission, one command), launch_dual_sitl.sh, stop_all.sh,
+                       collect_images.sh (leader / VIEW=oblique follower camera images for YOLO
+                       training, auto-labelled)
+tools/auto_label.py    YOLO labels from the simulator's ground truth -> datasets/vehicles/
+tools/collect_oblique.py  follower-camera flight around every object (VIEW=oblique)
+tools/train_yolo.py    trains YOLO11n on it -> models/vehicles_yolo11n.pt (TARGETS=vehicles missions)
+common/yolo_util.py    loads the YOLO model (offline, settings in .ultralytics/) + frame-to-frame tracker
 docs/                  TARGET_PLACEMENT.md (ground truth + accuracy test)
 tests/                 offline tests (no simulator needed): python -m tests.test_offline
 SETUP_MACOS.md         install + run checklist  <-- start here
@@ -104,3 +116,6 @@ inspected, followers return home in their own altitude layers and land -> summar
 | same, `FAIL_FOLLOWER=2 FAIL_MODE=drone` (F1 motors off at 20 m, 8 s after accepting #2) | 4/4 inspected: #2 re-assigned to F0 | F1 lost after 5 s, #2 inspected by F0 137 s after the failure (F0 finished its own targets first); 367 s total |
 | same, `FAIL_FOLLOWER=2 FAIL_MODE=battery` (F1 battery drains after accepting #2) | 4/4 inspected: #2 re-assigned to F0 | F1 aborted at 29%, flew home and landed; #2 inspected by F0 107 s later; 369 s total |
 | `WORLD=inspection_town N_FOLLOWERS=2` with the live map (item 8) | 4/4 inspected, 2 each | 277 s total, offsets 0.10-0.14 m; page refreshed every 0.5 s for the whole run, recording 816 kB, replayed in the browser with the photos |
+| `WORLD=inspection_city N_FOLLOWERS=2` (town + roads, 2 hills, 4 houses, 5 more trees, car park, pond: 20 obstacles) | 4/4 inspected, 2 each | 277.6 s total, offsets 0.09-0.14 m; 5 detours, 6 views skipped (trees, lamp post); closest obstacle 3.0 m, closest drones 5.8 m, 0 collisions |
+| `TARGETS=vehicles N_FOLLOWERS=2` (seed 100, layout not in training; 5 vehicles + 5 fake targets; YOLO11n trained 10 epochs: val P 0.976 R 0.955 mAP50 0.976 mAP50-95 0.846) | 5/5 vehicles found (0.7-1.5 m) + 1 false target (grey container called a vehicle); 6/6 inspected | 394 s total, offsets 0.11-0.16 m, 0 collisions; follower photos: vehicle confirmed in 33/42, SUV close-up at 45 deg never recognised (0/6), the false target's photos 'confirmed' a different car in the background |
+| same, after 3 fixes: leader class vote (`--target-labels vehicle`), follower checks only the expected spot, model retrained 10 more epochs with +3022 follower-camera images (VIEW=oblique, seeds 6-7; val P 0.950 R 0.941 mAP50 0.962 mAP50-95 0.826 on the harder mixed set) | 5/5 vehicles found (0.3-0.6 m, was 0.5-1.5 m), 6 decoy tracks rejected by the vote, but 2 false targets (grey container, white trailer: decoy colours never seen at 45 deg in training) | 384 s total, 7/7 inspected, offsets 0.08-0.16 m; SUV close-up now seen 7/7 (was 0/6), no background car counted; the 2 false targets were 'confirmed' 8/8 by the followers too (the model calls them vehicles) |

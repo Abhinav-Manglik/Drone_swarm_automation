@@ -123,6 +123,7 @@ class FollowerAgent:
     camera: object = None             # inspection_camera.CameraFeed, or None (no camera)
     photo_dir: str = "sim/logs/inspections"
     photo_settle_s: float = 0.7       # wait after reaching a circle point before the photo
+    target_height_m: float = 0.8      # centre of the target above the ground (vehicle ~0.8 m, pad 0)
     last_photos: Tuple[int, int] = (0, 0)   # (photos, target seen) of the last inspection
     flash: Tuple[str, float] = ("", 0.0)    # short message for the live view + its time
     # ---- collision avoidance ----
@@ -353,13 +354,13 @@ class FollowerAgent:
                 if not await self.fly_path(plat, plon, low, pyaw, 1.5, 30.0, args.orbit_speed):
                     log.warning("[%s] orbit point %d not reached; continuing", self.name, k + 1)
                 if photos is not None and k < len(pts) - 1:   # last point = first one again
-                    await self._photo(photos, k + 1, (pyaw + 180.0) % 360.0)
+                    await self._photo(photos, k + 1, (pyaw + 180.0) % 360.0, c_lat, c_lon)
             if skipped:
                 log.info("[%s] target #%d: %d of %d views skipped (obstacles)", self.name, task.target_id,
                          len(skipped), len(pts) - 1)
         else:
             if photos is not None:
-                await self._photo(photos, 1, (yaw + 180.0) % 360.0)
+                await self._photo(photos, 1, (yaw + 180.0) % 360.0, c_lat, c_lon)
             await asyncio.sleep(args.hold_s)
         if photos is not None:
             sheet = photos.contact_sheet()
@@ -369,14 +370,18 @@ class FollowerAgent:
         await self._goto_wait(c_lat, c_lon, cruise_alt, yaw, 2.0, 40.0)  # back up to the cruise layer
         return offset
 
-    async def _photo(self, photos, k: int, from_bearing: float) -> None:
+    async def _photo(self, photos, k: int, from_bearing: float, t_lat: float, t_lon: float) -> None:
         """Let the drone settle, then take, check and save one inspection photo."""
         await asyncio.sleep(self.photo_settle_s)
         frame = await self.camera.wait_frame(newer_than=time.time() - 0.05)
         if frame is None:
             log.warning("[%s] no camera frame for photo %d (is the camera bridge running?)", self.name, k)
             return
-        seen = photos.add(frame, k, from_bearing)
+        from follower.inspection_camera import CAM_UP_M, expected_pixel
+        h, w = frame.shape[:2]
+        expect = expected_pixel(w, h, haversine_m(self.lat, self.lon, t_lat, t_lon),
+                                self.rel_alt + CAM_UP_M - self.target_height_m)
+        seen = photos.add(frame, k, from_bearing, expect)
         self.flash = (f"PHOTO {k}: target {'SEEN' if seen else 'NOT seen'}", time.time())
         log.info("[%s] photo %d from %03.0f deg: target %s", self.name, k, from_bearing,
                  "seen" if seen else "NOT seen")
@@ -766,6 +771,9 @@ async def run(args) -> None:
     if args.camera:
         from follower.inspection_camera import CameraFeed
         agent.camera = CameraFeed(args.camera)
+        if args.target_model:
+            from follower.inspection_camera import use_yolo
+            use_yolo(args.target_model, args.target_conf, max_off=args.target_max_off)
         log.info("[%s] inspection camera: %s -> photos in %s", agent.name, args.camera, args.photo_dir)
     node = FollowerNode(agent, cfg, args, _parse_hostport(args.leader))
     loop = asyncio.get_running_loop()
@@ -876,6 +884,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help="inspection camera, e.g. tcp:5602 (gz_camera_bridge of this follower); none = no photos")
     g.add_argument("--photo-dir", default="sim/logs/inspections", help="where inspection photos are saved")
     g.add_argument("--show", action="store_true", help="live window of this follower's camera (needs --camera)")
+    g.add_argument("--target-model", default="", metavar="PT",
+                   help="check inspection photos with this YOLO model (vehicles, class 0) instead of red")
+    g.add_argument("--target-conf", type=float, default=0.35, help="min YOLO confidence in inspection photos")
+    g.add_argument("--target-max-off", type=float, default=0.3,
+                   help="YOLO photos: the vehicle box must be within this fraction of half the image width "
+                        "of where the target should appear (other vehicles in view do not count)")
     g.add_argument("--photo-settle-s", type=float, default=0.7,
                    help="wait this long at each circle point before the photo, s")
     g = p.add_argument_group("Collision avoidance")

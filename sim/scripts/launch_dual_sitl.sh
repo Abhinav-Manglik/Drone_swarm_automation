@@ -112,6 +112,10 @@ if [[ "$DRY_RUN" != "1" ]]; then
 fi
 
 # Let the Gazebo server resolve PX4 models/meshes (model://x500 etc.) and our world dir.
+# Gazebo's messaging (gz-transport) on the loopback interface only: otherwise it follows the
+# Wi-Fi interface and breaks ("multicast ... Can't assign requested address") when the
+# network changes or the Mac sleeps, and PX4 stops getting simulator data.
+export GZ_IP="${GZ_IP:-127.0.0.1}"
 export GZ_SIM_RESOURCE_PATH="$PX4_DIR/Tools/simulation/gz/models:$PX4_DIR/Tools/simulation/gz/worlds:$REPO_DIR/sim/worlds:$REPO_DIR/sim/models${GZ_SIM_RESOURCE_PATH:+:$GZ_SIM_RESOURCE_PATH}"
 trap cleanup INT TERM HUP EXIT
 
@@ -206,13 +210,13 @@ if [[ "$CAMERA_BRIDGE" == "1" ]]; then
   log "Camera bridge: leader camera -> tcp://127.0.0.1:$BRIDGE_PORT"
   spawn "$LOG_DIR/camera_bridge.log" "${CONDA_PREFIX:-PIXI_ENV}/bin/python" \
     "$REPO_DIR/sim/scripts/gz_camera_bridge.py" --port "$BRIDGE_PORT" \
-    --model-hint "${LEADER_MODEL#gz_}_0"
+    --model-hint "${LEADER_MODEL#gz_}_0" --with-pose
   if [[ "$FOLLOWER_CAMERA" == "1" ]]; then
     for (( i = 1; i <= N_FOLLOWERS; i++ )); do
       log "Camera bridge: follower $i camera -> tcp://127.0.0.1:$(( BRIDGE_PORT + i ))"
       spawn "$LOG_DIR/camera_bridge_$i.log" "${CONDA_PREFIX:-PIXI_ENV}/bin/python" \
         "$REPO_DIR/sim/scripts/gz_camera_bridge.py" --port "$(( BRIDGE_PORT + i ))" \
-        --model-hint "${FOLLOWER_CAM_MODEL}_$i" --strict --max-fps 10
+        --model-hint "${FOLLOWER_CAM_MODEL}_$i" --strict --max-fps 10 --with-pose
     done
   fi
 fi

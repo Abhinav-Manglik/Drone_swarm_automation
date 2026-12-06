@@ -68,7 +68,7 @@ class GroundStation:
         self.logs = log_buffer
         self.static: Dict[str, Any] = {
             "origin": {"lat": origin_lat, "lon": origin_lon},
-            "obstacles": self._obstacles(obstacles), "truth": [], "search_area": None, "survey": [],
+            "obstacles": self._obstacles(obstacles), "ground": self._ground(obstacles), "truth": [], "search_area": None, "survey": [],
             "homes": {}}
         for name, lat, lon in truth:
             e, n = self.frame.to_local(lat, lon)
@@ -105,6 +105,23 @@ class GroundStation:
             out.append({"name": o.name, "kind": o.kind, "shape": o.shape, "e": round(o.e + de, 2),
                         "n": round(o.n + dn, 2), "height": o.height, "size_e": o.size_e,
                         "size_n": o.size_n, "yaw_deg": o.yaw_deg, "radius": o.radius})
+        return out
+
+    def _ground(self, om: Optional[ObstacleMap]) -> List[Dict[str, Any]]:
+        """Roads, car parks, ponds: shifted to our origin like the obstacles."""
+        if om is None:
+            return []
+        de, dn = self.frame.to_local(om.lat0, om.lon0)
+        out = []
+        for g in getattr(om, "ground", []):
+            g = dict(g)
+            for k in ("e", "e1", "e2"):
+                if k in g:
+                    g[k] = round(g[k] + de, 2)
+            for k in ("n", "n1", "n2"):
+                if k in g:
+                    g[k] = round(g[k] + dn, 2)
+            out.append(g)
         return out
 
     def set_survey(self, waypoints_ne: Iterable[Tuple[float, float]]) -> None:

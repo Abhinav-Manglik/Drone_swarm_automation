@@ -1,0 +1,29 @@
+{
+  "weights": "models/vehicles_yolo11n.pt",
+  "start_weights": "models/yolo11n.pt",
+  "data": "datasets/vehicles/data.yaml",
+  "epochs": 10,
+  "imgsz": 960,
+  "train_minutes": 26.0,
+  "all": {
+    "precision": 0.9761,
+    "recall": 0.9545,
+    "mAP50": 0.9756,
+    "mAP50-95": 0.8456
+  },
+  "per_class": {
+    "vehicle": {
+      "precision": 0.9982,
+      "recall": 0.9642,
+      "mAP50": 0.9797,
+      "mAP50-95": 0.83
+    },
+    "decoy": {
+      "precision": 0.9539,
+      "recall": 0.9448,
+      "mAP50": 0.9716,
+      "mAP50-95": 0.8611
+    }
+  },
+  "run_dir": "runs/detect/vehicles"
+}

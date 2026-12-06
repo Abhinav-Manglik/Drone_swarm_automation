@@ -51,6 +51,7 @@ import math
 import socket
 import struct
 import threading
+import json
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -297,10 +298,13 @@ class TcpFrameSource(FrameSource):
     """
 
     _HDR = struct.Struct(">4sIIII")
+    _POSE = struct.Struct(">8d")
 
     def __init__(self, host: str = "127.0.0.1", port: int = 5601):
         self.addr = (host, port)
         self._sock: Optional[socket.socket] = None
+        # Gazebo's true drone pose for the last frame (bridge --with-pose), else None
+        self.last_meta: Optional[Dict[str, float]] = None
 
     def _connect(self) -> bool:
         try:
@@ -328,8 +332,12 @@ class TcpFrameSource(FrameSource):
             return None
         try:
             magic, w, h, c, n = self._HDR.unpack(self._recv_exact(self._HDR.size))
-            if magic != b"GZIM" or n != w * h * c:
+            if magic not in (b"GZIM", b"GZIP") or n != w * h * c:
                 raise ConnectionError("bad frame header")
+            self.last_meta = None
+            if magic == b"GZIP":
+                v = self._POSE.unpack(self._recv_exact(self._POSE.size))
+                self.last_meta = dict(zip(("sim_t", "x", "y", "z", "qw", "qx", "qy", "qz"), v))
             arr = np.frombuffer(self._recv_exact(n), dtype=np.uint8).reshape(h, w, c)
         except (OSError, ConnectionError) as exc:
             log.warning("camera bridge: %s; reconnecting", exc)
@@ -378,27 +386,27 @@ class Detection:
 
 
 class YoloDetector:
-    """Ultralytics YOLO with built-in tracking (ByteTrack) and confidence filtering."""
+    """Ultralytics YOLO (e.g. the trained vehicle model) + a simple frame-to-frame tracker.
+
+    Tracking uses common.yolo_util.SimpleTracker, not Ultralytics' ByteTrack (which needs the
+    extra ``lap`` package). Only --classes are kept; with the vehicle model keep both
+    classes and let --target-labels vehicle decide per track (TargetAggregator).
+    """
 
     def __init__(self, weights: str, conf: float, classes: Optional[Sequence[int]], imgsz: int):
-        from ultralytics import YOLO  # lazy: heavy import
+        from common.yolo_util import SimpleTracker, load_yolo  # lazy: heavy import
 
-        self.model = YOLO(weights)
+        self.model = load_yolo(weights)
         self.conf, self.classes, self.imgsz = conf, list(classes) if classes else None, imgsz
+        self.tracker = SimpleTracker()     # class-agnostic: a box keeps its track when its class flips
+        log.info("YOLO detector: %s, classes %s, conf >= %.2f, %d px", weights,
+                 self.classes if self.classes is not None else "all", conf, imgsz)
 
     def __call__(self, frame: np.ndarray) -> List[Detection]:
-        res = self.model.track(frame, persist=True, conf=self.conf, classes=self.classes,
-                               imgsz=self.imgsz, tracker="bytetrack.yaml", verbose=False)[0]
-        out: List[Detection] = []
-        boxes = res.boxes
-        if boxes is None or len(boxes) == 0:
-            return out
-        ids = boxes.id.int().tolist() if boxes.id is not None else [-1] * len(boxes)
-        for tid, box, c, k in zip(ids, boxes.xyxy.tolist(), boxes.conf.tolist(), boxes.cls.int().tolist()):
-            if tid < 0:  # untracked detections cannot be confirmed over time
-                continue
-            out.append(Detection(tid, str(res.names.get(k, k)), float(c), tuple(box)))
-        return out
+        from common.yolo_util import predict
+        dets = predict(self.model, frame, self.conf, self.classes, self.imgsz)
+        ids = self.tracker.update([(box, 0) for box, _, _, _ in dets])   # one class: see __init__
+        return [Detection(tid, name, c, box) for tid, (box, c, k, name) in zip(ids, dets)]
 
 
 class ColorBlobDetector:
@@ -444,14 +452,77 @@ class ColorBlobDetector:
 # Target aggregation
 # ==========================================================================
 @dataclass
+class NullDetector:
+    """No detection at all (image collection for the YOLO dataset)."""
+
+    def __call__(self, frame: np.ndarray) -> List["Detection"]:
+        return []
+
+
+class FrameSaver:
+    """Saves the leader's camera frames + the pose at capture time, for the YOLO dataset.
+
+    <folder>/frames/000123.jpg   the camera image, exactly as received
+    <folder>/frames.jsonl        one line per image: drone lat/lon, altitude, yaw/pitch/roll at
+                                 the moment the image was TAKEN (latency-compensated), phase
+    <folder>/session.json        camera model + a copy of the world's object list (ground truth)
+    tools/auto_label.py turns this into YOLO boxes by projecting each object into each image.
+    """
+
+    def __init__(self, folder: str, every_s: float, min_alt: float, cam: CameraModel, args) -> None:
+        self.folder, self.every_s, self.min_alt = folder, every_s, min_alt
+        os.makedirs(os.path.join(folder, "frames"), exist_ok=True)
+        self.meta = open(os.path.join(folder, "frames.jsonl"), "a")
+        self.n, self.last = 0, 0.0
+        session = {"camera": {"width": cam.width, "height": cam.height, "hfov_deg": cam.hfov_deg,
+                              "mount_pitch_deg": cam.mount_pitch_deg},
+                   "latency_s": args.latency_s, "survey_altitude_m": args.altitude,
+                   "search_area": args.search_area, "started": time.strftime("%Y-%m-%d %H:%M:%S"),
+                   "objects_file": args.save_objects or None}
+        if args.save_objects:
+            with open(args.save_objects) as f:
+                session["world"] = json.load(f)       # copy: the world file changes every seed
+        with open(os.path.join(folder, "session.json"), "w") as f:
+            json.dump(session, f, indent=2)
+        log.info("SAVING leader camera frames every %.2f s (from %.1f m up) to %s", every_s, min_alt, folder)
+
+    def maybe_save(self, frame: np.ndarray, t_frame: float, snap: "Telemetry", state: str,
+                   gz_pose: Optional[Dict[str, float]] = None) -> None:
+        if t_frame - self.last < self.every_s or not snap.valid(5.0) or snap.rel_alt_m < self.min_alt:
+            return
+        self.last = t_frame
+        name = f"{self.n:06d}.jpg"
+        cv2.imwrite(os.path.join(self.folder, "frames", name), frame, [cv2.IMWRITE_JPEG_QUALITY, 92])
+        self.meta.write(json.dumps({
+            "file": name, "t": round(t_frame, 3), "lat": snap.lat, "lon": snap.lon,
+            "rel_alt_m": round(snap.rel_alt_m, 3), "yaw_deg": round(snap.yaw_deg, 3),
+            "pitch_deg": round(snap.pitch_deg, 3), "roll_deg": round(snap.roll_deg, 3),
+            "phase": state, "gz_pose": {k: round(v, 6) for k, v in gz_pose.items()} if gz_pose else None}) + "\n")
+        self.meta.flush()
+        self.n += 1
+        if self.n % 100 == 0:
+            log.info("SAVED %d leader images so far (%s)", self.n, self.folder)
+
+    def close(self) -> None:
+        self.meta.close()
+        log.info("SAVED %d leader images in %s", self.n, self.folder)
+
+
 class TrackState:
-    n: int = 0
-    lat_sum: float = 0.0
-    lon_sum: float = 0.0
-    conf_max: float = 0.0
-    label: str = "target"
-    last_sent: float = 0.0
-    sent_count: int = 0
+    """One tracked object: averaged position and a class vote over all its detections."""
+
+    def __init__(self) -> None:
+        self.n = 0
+        self.lat_sum = self.lon_sum = self.conf_max = 0.0
+        self.label = "target"               # the class most of its detections had
+        self.votes: Dict[str, int] = {}     # class name -> number of detections
+        self.ignored = False                # already logged as "not a target"
+        self.last_sent = 0.0
+        self.sent_count = 0
+
+    @property
+    def vote_frac(self) -> float:
+        return self.votes.get(self.label, 0) / max(1, sum(self.votes.values()))
 
     @property
     def lat(self) -> float:
@@ -463,10 +534,19 @@ class TrackState:
 
 
 class TargetAggregator:
-    """Averages per-track GPS estimates, rejects outliers, decides when to send."""
+    """Averages per-track GPS estimates, rejects outliers, decides when to send.
 
-    def __init__(self, min_hits: int, resend_s: float, outlier_m: float):
+    Class vote (``target_labels``, e.g. {"vehicle"}): the detector reports every class
+    (vehicle AND decoy), and a track only becomes a target once most of its detections
+    (>= ``vote_frac``) say it is a target class. One frame that calls a container a
+    "vehicle" (seen from the image edge, half in shadow, ...) is outvoted by the others.
+    """
+
+    def __init__(self, min_hits: int, resend_s: float, outlier_m: float,
+                 target_labels: Optional[Sequence[str]] = None, vote_frac: float = 0.6):
         self.min_hits, self.resend_s, self.outlier_m = min_hits, resend_s, outlier_m
+        self.target_labels = set(target_labels) if target_labels else None
+        self.vote_frac = vote_frac
         self.tracks: Dict[int, TrackState] = {}
 
     def update(self, tid: int, label: str, conf: float, lat: float, lon: float) -> Optional[TrackState]:
@@ -477,8 +557,19 @@ class TargetAggregator:
         st.n += 1
         st.lat_sum += lat
         st.lon_sum += lon
-        st.conf_max, st.label = max(st.conf_max, conf), label
-        return st if st.n >= self.min_hits else None
+        st.conf_max = max(st.conf_max, conf) if label in (self.target_labels or {label}) else st.conf_max
+        st.votes[label] = st.votes.get(label, 0) + 1
+        st.label = max(st.votes, key=lambda k: (st.votes[k], k in (self.target_labels or ())))
+        if st.n < self.min_hits:
+            return None
+        if self.target_labels is not None and (st.label not in self.target_labels
+                                               or st.vote_frac < self.vote_frac):
+            if not st.ignored and st.n >= 2 * self.min_hits:
+                st.ignored = True
+                log.info("IGNORED track #%d: %s (votes %s), not a target", tid, st.label,
+                         ", ".join(f"{k} {v}" for k, v in sorted(st.votes.items())))
+            return None
+        return st
 
 
 @dataclass
@@ -860,21 +951,31 @@ async def run(args) -> None:
     else:
         drone = await connect_leader(args.mavsdk, args.grpc_port, tel)
     gs, gs_srv = await start_ground_station(args, drone, tel)
+    climb: Optional[asyncio.Task] = None
+    source = None
     if drone is not None and (args.takeoff or args.search):
-        await takeoff(drone, args.altitude)
-
-    source = open_source(args.source)
+        if args.save_frames:
+            # Dataset collection: camera on BEFORE take-off, so the climb is recorded too.
+            source = open_source(args.source)
+            climb = asyncio.create_task(takeoff(drone, args.altitude))
+        else:
+            await takeoff(drone, args.altitude)
+    if source is None:
+        source = open_source(args.source)
     first = None
     while first is None:  # need one frame to learn the true image size
         first = await asyncio.get_running_loop().run_in_executor(None, source.read)
     t_frame = time.time()
+    gz_meta = getattr(source, "last_meta", None)
     h, w = first.shape[:2]
     cam = CameraModel(width=w, height=h, hfov_deg=args.hfov, mount_pitch_deg=args.mount_pitch)
     log.info("Camera %dx%d hfov=%.1f deg mount_pitch=%.1f deg", w, h, args.hfov, args.mount_pitch)
 
-    detector = (YoloDetector(args.model, args.conf, args.classes, args.imgsz)
-                if args.detector == "yolo" else ColorBlobDetector())
-    agg = TargetAggregator(args.min_hits, args.resend_s, args.outlier_m)
+    detector = (YoloDetector(args.model, args.conf, args.classes, args.imgsz) if args.detector == "yolo"
+                else NullDetector() if args.detector == "none" else ColorBlobDetector())
+    saver = FrameSaver(args.save_frames, args.save_every_s, args.save_min_alt, cam, args) \
+        if args.save_frames else None
+    agg = TargetAggregator(args.min_hits, args.resend_s, args.outlier_m, args.target_labels, args.vote_frac)
     tmap = TargetMap(args.merge_m)
     sender = UdpSender(args.dest)
     truth = load_truth(args.truth_file, args.truth_lat, args.truth_lon)
@@ -900,7 +1001,11 @@ async def run(args) -> None:
             or log.error("MISSION control failed: %r", t.exception()))
     gtask = asyncio.create_task(ground_station_loop(gs, tel, mc, tmap, mission)) if gs is not None else None
     if args.search:
-        survey = asyncio.create_task(fly_survey(drone, tel, cam, args, tmap, truth, mission))
+        async def _climb_then_survey() -> None:
+            if climb is not None:
+                await climb
+            await fly_survey(drone, tel, cam, args, tmap, truth, mission)
+        survey = asyncio.create_task(_climb_then_survey())
         survey.add_done_callback(
             lambda t: t.cancelled() or t.exception() is None
             or log.error("SEARCH failed: %r", t.exception()))
@@ -910,6 +1015,8 @@ async def run(args) -> None:
             t0 = time.time()
             # Pose at the moment the frame was taken (arrival time minus pipeline latency).
             snap = tel.at(t_frame - args.latency_s)
+            if saver is not None:
+                saver.maybe_save(frame, t_frame, snap, str(mission["state"]), gz_meta)
             dets = await loop.run_in_executor(None, detector, frame)
 
             if not snap.valid():
@@ -956,6 +1063,9 @@ async def run(args) -> None:
                     f"#{t.target_id} {t.label} n={t.n}{truth_error(truth, t.lat, t.lon)}"
                     for t in tmap.targets.values()))
 
+            if args.exit_after_search and survey is not None and survey.done():
+                log.info("leader: search flight over, exiting")
+                break
             # Commander mode: stop once the followers are done and the leader itself has landed.
             if mtask is not None and mtask.done() and (survey is None or survey.done()):
                 log.info("leader: mission over, exiting")
@@ -974,8 +1084,13 @@ async def run(args) -> None:
                     log.warning("No frame received yet...")
                     await asyncio.sleep(0.5)
             frame, t_frame = nxt, time.time()
+            gz_meta = getattr(source, "last_meta", None)
             await asyncio.sleep(max(0.0, min_dt - (time.time() - t0)))
     finally:
+        if saver is not None:
+            saver.close()
+        if climb is not None and not climb.done():
+            climb.cancel()
         if gs is not None:
             if gtask is not None:
                 gtask.cancel()
@@ -1059,12 +1174,18 @@ def build_parser() -> argparse.ArgumentParser:
                         "before it arrived (0.38 s measured in Gazebo on Apple Silicon; 0 = off)")
     g.add_argument("--show", action="store_true", help="show annotated preview window (q quits)")
     g = p.add_argument_group("Detection")
-    g.add_argument("--detector", choices=["yolo", "color"], default="yolo")
+    g.add_argument("--detector", choices=["yolo", "color", "none"], default="yolo",
+                   help="none = no detection (image collection only)")
     g.add_argument("--model", default="yolov8n.pt", help="Ultralytics weights path/name")
     g.add_argument("--conf", type=float, default=0.5, help="min detection confidence")
     g.add_argument("--classes", type=int, nargs="*", help="class ids to keep (default all)")
     g.add_argument("--imgsz", type=int, default=640)
     g.add_argument("--min-hits", type=int, default=5, help="observations before a track is sent")
+    g.add_argument("--target-labels", nargs="*", metavar="NAME",
+                   help="class names that are targets (e.g. vehicle); other detected classes (decoy) "
+                        "vote against: a track is a target only if most detections say so (default: all)")
+    g.add_argument("--vote-frac", type=float, default=0.6,
+                   help="with --target-labels: share of a track's detections that must be a target class")
     g.add_argument("--min-alt", type=float, default=3.0, help="ignore detections below this altitude, m")
     g.add_argument("--outlier-m", type=float, default=15.0, help="reject estimates this far from running mean")
     g.add_argument("--merge-m", type=float, default=8.0, help="tracks closer than this are the same target")
@@ -1078,6 +1199,15 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--truth-file", help="ground truth JSON (sim/worlds/targets.json) to log errors against")
     g.add_argument("--truth-lat", type=float, help="ground-truth lat to log error against")
     g.add_argument("--truth-lon", type=float, help="ground-truth lon to log error against")
+    g = p.add_argument_group("Dataset collection (YOLO training images)")
+    g.add_argument("--save-frames", default="", metavar="DIR",
+                   help="save camera frames + pose to DIR (camera starts before take-off)")
+    g.add_argument("--save-every-s", type=float, default=0.5, help="save one frame this often, s")
+    g.add_argument("--save-min-alt", type=float, default=1.5, help="save only above this altitude, m")
+    g.add_argument("--save-objects", default="", metavar="JSON",
+                   help="world object list (ground truth boxes) to copy into DIR/session.json")
+    g.add_argument("--exit-after-search", action="store_true",
+                   help="exit when the search flight (and landing) is over")
     g.add_argument("-v", "--verbose", action="store_true")
     return p
 

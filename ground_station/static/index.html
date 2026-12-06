@@ -109,6 +109,7 @@
         <div><i style="background:var(--leader);border-radius:50%"></i>leader &nbsp; <i style="background:#4aa3ff;border-radius:50%"></i>followers</div>
         <div><i style="background:#f5a623;transform:rotate(45deg)"></i>waiting &nbsp;<i style="background:#4aa3ff;transform:rotate(45deg)"></i>assigned &nbsp;<i style="background:#2ecc71;transform:rotate(45deg)"></i>inspected &nbsp;<i style="background:#ff5c5c;transform:rotate(45deg)"></i>failed</div>
         <div><i style="background:#3b4454"></i>building &nbsp; <i style="background:#2c6a37;border-radius:50%"></i>tree / pole &nbsp; <i style="border:1px dashed #7d8ea3"></i>search area</div>
+        <div><i style="background:#2a2f38"></i>road &nbsp; <i style="background:#4a5a2e;border-radius:50%"></i>hill &nbsp; <i style="background:#1e3f57;border-radius:50%"></i>pond</div>
         <div>wheel: zoom · drag: pan · double-click: fit</div>
       </div>
     </div>
@@ -347,6 +348,23 @@ function draw() {
     ctx.strokeStyle = "#b48cff30"; ctx.lineWidth = 6; ctx.lineJoin = "round";
     ctx.beginPath(); st.survey.forEach(([e, n], i) => i ? ctx.lineTo(sx(e), sy(n)) : ctx.moveTo(sx(e), sy(n))); ctx.stroke();
   }
+  // flat ground features: roads, car park, pond (nothing to avoid)
+  for (const g of st.ground || []) {
+    if (g.kind === "road") {
+      const horiz = g.n1 === g.n2, w = g.width / 2;
+      const e0 = Math.min(g.e1, g.e2) - (horiz ? 0 : w), e1 = Math.max(g.e1, g.e2) + (horiz ? 0 : w);
+      const n0 = Math.min(g.n1, g.n2) - (horiz ? w : 0), n1 = Math.max(g.n1, g.n2) + (horiz ? w : 0);
+      ctx.fillStyle = "#2a2f38"; ctx.fillRect(sx(e0), sy(n1), (e1 - e0) * S.view.scale, (n1 - n0) * S.view.scale);
+      ctx.setLineDash([3 * S.view.scale, 3 * S.view.scale]); ctx.strokeStyle = "#8a93a055"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(sx(g.e1), sy(g.n1)); ctx.lineTo(sx(g.e2), sy(g.n2)); ctx.stroke(); ctx.setLineDash([]);
+    } else if (g.kind === "car_park") {
+      ctx.fillStyle = "#353b45"; ctx.fillRect(sx(g.e - g.size_e / 2), sy(g.n + g.size_n / 2), g.size_e * S.view.scale, g.size_n * S.view.scale);
+      if (S.opt.labels && S.view.scale > 3) label("car park", sx(g.e) - 20, sy(g.n) + 4, "#8a93a0", { bg: false });
+    } else if (g.kind === "pond") {
+      ctx.beginPath(); ctx.arc(sx(g.e), sy(g.n), g.radius * S.view.scale, 0, 7); ctx.fillStyle = "#1e3f57"; ctx.fill();
+      if (S.opt.labels && S.view.scale > 3) label("pond", sx(g.e) - 12, sy(g.n) + 4, "#7fb0d0", { bg: false });
+    }
+  }
   // obstacles (+ planner safety margin 3 m)
   for (const o of st.obstacles || []) {
     if (o.shape === "box") {
@@ -357,9 +375,11 @@ function draw() {
       const r = Math.max(o.radius * S.view.scale, 2.5);
       if (S.opt.margins) { ctx.beginPath(); ctx.arc(sx(o.e), sy(o.n), (o.radius + 3) * S.view.scale, 0, 7); ctx.setLineDash([3, 4]); ctx.strokeStyle = "#ff5c5c55"; ctx.lineWidth = 1; ctx.stroke(); ctx.setLineDash([]); }
       ctx.beginPath(); ctx.arc(sx(o.e), sy(o.n), r, 0, 7);
-      ctx.fillStyle = o.kind === "pole" ? "#8b96a5" : "#2c6a37"; ctx.fill();
-      ctx.strokeStyle = o.kind === "pole" ? "#c8d0da" : "#3f8f4c"; ctx.lineWidth = 1; ctx.stroke();
-      if (S.view.scale > 3) label(`${o.kind === "pole" ? "lamp post" : "tree"} ${o.height.toFixed(0)} m`, sx(o.e) + r + 3, sy(o.n) + 4, "#7fa88a", { bg: false });
+      const hill = o.kind === "hill";
+      ctx.fillStyle = o.kind === "pole" ? "#8b96a5" : hill ? "#4a5a2e88" : "#2c6a37"; ctx.fill();
+      ctx.strokeStyle = o.kind === "pole" ? "#c8d0da" : hill ? "#8aa05a" : "#3f8f4c"; ctx.lineWidth = 1; ctx.stroke();
+      if (hill) { ctx.beginPath(); ctx.arc(sx(o.e), sy(o.n), r * 0.55, 0, 7); ctx.strokeStyle = "#8aa05a88"; ctx.stroke(); }
+      if (S.view.scale > 3) label(`${o.kind === "pole" ? "lamp post" : hill ? "hill" : "tree"} ${o.height.toFixed(0)} m`, sx(o.e) + r + 3, sy(o.n) + 4, hill ? "#a8b880" : "#7fa88a", { bg: false });
     }
   }
   // homes + ground truth

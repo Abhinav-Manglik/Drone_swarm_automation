@@ -658,6 +658,160 @@ def test_town_world():
     print("town world OK")
 
 
+def test_city_world():
+    """inspection_city: town + roads/hills/houses; models match the json, nothing red, targets clear."""
+    import xml.etree.ElementTree as ET
+    from common.obstacles import ObstacleMap, inside
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sim", "worlds")
+    a = json.load(open(os.path.join(here, "inspection_multi_targets.json")))
+    b = json.load(open(os.path.join(here, "inspection_city_targets.json")))
+    assert a["targets"] == b["targets"] and a["origin"] == b["origin"]
+    town = json.load(open(os.path.join(here, "inspection_town_obstacles.json")))
+    obs = json.load(open(os.path.join(here, "inspection_city_obstacles.json")))
+    assert town["obstacles"] == obs["obstacles"][:len(town["obstacles"])]       # city = town + more
+    kinds = {o["kind"] for o in obs["obstacles"]}
+    assert {"box", "house", "tree", "pole", "hill"} <= kinds, kinds
+    assert {g["kind"] for g in obs["ground"]} == {"road", "car_park", "pond"}
+    world = ET.parse(os.path.join(here, "inspection_city.sdf")).getroot().find("world")
+    assert world.get("name") == "inspection_city"
+    models = {m.get("name"): m for m in world.findall("model")}
+    for o in obs["obstacles"] + obs["ground"]:
+        m = models[o["name"]]
+        assert m.find("static").text == "true"
+        for amb in m.iter("ambient"):
+            r, g, bb = map(float, amb.text.split()[:3])
+            assert not (r > 0.5 and g < 0.3 and bb < 0.3), f"{o['name']} is red"
+    for g in obs["ground"]:                                        # flat: no collision, under the pads
+        m = models[g["name"]]
+        assert m.find(".//collision") is None, g["name"]
+    om = ObstacleMap.load(os.path.join(here, "inspection_city_obstacles.json"))
+    assert len(om.ground) == len(obs["ground"]) and om.max_height < 22.0       # below the 25 m survey
+    for t in b["targets"] + [{"name": "home", "east_m": 0, "north_m": 0}]:
+        for o in om.obstacles:                                     # every target/home outside obstacles
+            assert not inside((t["east_m"], t["north_m"]), o.polygon(1.0)), (t["name"], o.name)
+        for g in obs["ground"]:                                    # no road/car park/pond under a target
+            if g["kind"] != "road" or t["name"] == "home":
+                continue
+            horiz = g["n1"] == g["n2"]
+            e0, e1 = sorted((g["e1"], g["e2"])); n0, n1 = sorted((g["n1"], g["n2"]))
+            w = g["width"] / 2 + 2.0
+            e0, e1 = (e0, e1) if horiz else (e0 - w, e1 + w)
+            n0, n1 = (n0 - w, n1 + w) if horiz else (n0, n1)
+            assert not (e0 <= t["east_m"] <= e1 and n0 <= t["north_m"] <= n1), (t["name"], g["name"])
+    # a route across the city at a low altitude must go around houses/hills, at cruise it is clear
+    assert om.plan((0.0, 3.0), (60.0, -40.0), 15.0) is not None
+    print(f"city world OK ({len(obs['obstacles'])} obstacles, {len(obs['ground'])} ground features)")
+
+
+def test_vehicles_world_and_auto_label():
+    """make_vehicles layout is valid; auto-labeller boxes land exactly on the objects."""
+    import tempfile
+    import xml.etree.ElementTree as ET
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sim", "worlds"))
+    import make_vehicles
+    from common.geo import CameraModel
+    from common.obstacles import ObstacleMap, inside
+    from tools.auto_label import box_corners, camera_from_gazebo, label_frame, project
+    tmp = tempfile.mkdtemp()
+    w = make_vehicles.build(11, 10, 7, out_dir=tmp)
+    objs = w["objects"]
+    assert sum(o["cls"] == 0 for o in objs) == 10 and sum(o["cls"] == 1 for o in objs) == 7
+    assert {o["kind"] for o in objs} >= set(make_vehicles.VEHICLE_KINDS) | set(make_vehicles.DECOY_KINDS)
+    world = ET.parse(os.path.join(tmp, "inspection_vehicles.sdf")).getroot().find("world")
+    names = {m.get("name") for m in world.findall("model")} | {i.find("name").text for i in world.findall("include")}
+    assert all(o["name"] in names for o in objs)
+    assert not any(n.startswith("target_") or n == "decoy_blue" for n in names)      # no red pads
+    om = ObstacleMap.load(os.path.join(tmp, "inspection_vehicles_obstacles.json"))
+    for o in objs:                                     # nothing inside a building / tree / hill
+        for c in box_corners(o):
+            assert not any(inside((c[0], c[1]), ob.polygon(0.0)) for ob in om.obstacles), o["name"]
+        assert all(math.hypot(o["e"] - he, o["n"] - hn) >= 9 for he, hn in make_vehicles.HOMES)
+    # same seed -> same layout
+    w2 = make_vehicles.build(11, 10, 7, out_dir=tempfile.mkdtemp())
+    assert w2["objects"] == objs
+    # car-coloured fake targets (training data): same layout, only fake-target colours change
+    w3 = make_vehicles.build(11, 10, 7, out_dir=tempfile.mkdtemp(), car_coloured=1.0)
+    strip = lambda os_: [{k: v for k, v in o.items() if k not in ("colour", "rgb")} for o in os_]
+    assert strip(w3["objects"]) == strip(objs)
+    assert all(o["colour"] in make_vehicles.CAR_COLOURS or o["colour"] == "grey"
+               for o in w3["objects"] if o["cls"] == 1)
+    assert [o["colour"] for o in w3["objects"] if o["cls"] == 0] == [o["colour"] for o in objs if o["cls"] == 0]
+    # a camera 25 m straight above one vehicle, heading East (FLU x = East): it is centred,
+    # its length runs across the image (image up = body forward = East... rotate: yaw 0 ENU)
+    cam = CameraModel(1280, 960, 99.7, 90.0)
+    car = dict(next(o for o in objs if o["kind"] == "sedan"), yaw_deg=0.0, cx=0.0)
+    g = {"x": car["e"], "y": car["n"], "z": 25.0 - 0.10, "qw": 1.0, "qx": 0.0, "qy": 0.0, "qz": 0.0}
+    meta = {"gz_pose": g, "pitch_deg": 0, "roll_deg": 0}
+    boxes, hidden = label_frame(meta, [car], cam, om, None, 0.15, 0.3, 6.0)
+    assert len(boxes) == 1 and hidden == 0
+    cls, x1, y1, x2, y2 = boxes[0]
+    assert cls == 0 and abs((x1 + x2) / 2 - cam.cx) < 1.0 and abs((y1 + y2) / 2 - cam.cy) < 1.0
+    # length 4.6 m along East = up in the image (body forward) -> tall box; seen at 25 m
+    px_per_m = cam.fx / 25.0
+    assert abs((y2 - y1) - 4.6 * px_per_m) < 0.12 * 4.6 * px_per_m      # roof corners a bit bigger
+    assert (y2 - y1) > (x2 - x1)
+    # far away -> not in the image
+    far = dict(car, e=car["e"] + 200.0)
+    assert label_frame(meta, [far], cam, om, None, 0.15, 0.3, 6.0)[0] == []
+    # under a tree -> hidden
+    tree = next(ob for ob in om.obstacles if ob.kind == "tree")
+    under = dict(car, e=tree.e, n=tree.n, length=1.0, width=1.0)
+    g2 = dict(g, x=tree.e + 0.5, y=tree.n)
+    assert label_frame({"gz_pose": g2}, [under], cam, om, om, 0.15, 0.3, 6.0) == ([], 1)
+    print("vehicles world + auto-label OK")
+
+
+def test_simple_tracker():
+    """Frame-to-frame ids for YOLO boxes (replaces ByteTrack, no extra package)."""
+    from common.yolo_util import SimpleTracker, iou
+    assert abs(iou((0, 0, 10, 10), (5, 0, 15, 10)) - 1 / 3) < 1e-9 and iou((0, 0, 1, 1), (5, 5, 6, 6)) == 0
+    t = SimpleTracker(max_age=2)
+    a = t.update([((100, 100, 160, 140), 0), ((400, 300, 450, 380), 0)])
+    b = t.update([((404, 296, 454, 376), 0), ((103, 101, 163, 141), 0)])      # moved a little, swapped order
+    assert b == [a[1], a[0]]
+    c = t.update([((106, 102, 166, 142), 1)])                                  # other class: new id
+    assert c[0] not in a
+    for _ in range(3):
+        t.update([])
+    assert t.update([((100, 100, 160, 140), 0)])[0] not in a                   # forgotten after max_age
+    print("simple tracker OK")
+
+
+def test_class_vote_and_oblique_camera():
+    """Leader: a track is a target only if most detections say "vehicle". Follower camera:
+    auto-label projection (45 deg tilted camera) agrees with the photo check's expected spot."""
+    import math
+    from common.geo import CameraModel
+    from follower.inspection_camera import CAM_UP_M, expected_pixel
+    from leader.leader_vision_nav import TargetAggregator
+    from tools.auto_label import camera_from_gazebo, project
+
+    agg = TargetAggregator(min_hits=5, resend_s=2.0, outlier_m=15.0, target_labels=["vehicle"], vote_frac=0.6)
+    lat, lon = 47.3977, 8.5456
+    out = [agg.update(1, "vehicle" if k % 4 == 0 else "decoy", 0.6, lat, lon) for k in range(20)]
+    assert all(o is None for o in out), "container called 'vehicle' in 1 of 4 frames must not become a target"
+    assert agg.tracks[1].label == "decoy" and agg.tracks[1].ignored
+    out = [agg.update(2, "decoy" if k == 1 else "vehicle", 0.8, lat, lon) for k in range(6)]
+    assert out[3] is None and out[4] is not None and out[5].label == "vehicle"   # 5 hits, 4/5 vehicle
+    plain = TargetAggregator(min_hits=3, resend_s=2.0, outlier_m=15.0)        # no --target-labels: as before
+    assert [plain.update(3, "red", 0.9, lat, lon) is not None for _ in range(3)] == [False, False, True]
+
+    # follower 6 m west of an object, 13 m up, facing east (identity quaternion = body x east)
+    cam = CameraModel(width=640, height=480, hfov_deg=math.degrees(1.74), mount_pitch_deg=45.0)
+    g = {"x": -6.0, "y": 0.0, "z": 13.0, "qw": 1.0, "qx": 0.0, "qy": 0.0, "qz": 0.0}
+    centre, r = camera_from_gazebo(g, cam_up=CAM_UP_M, cam_fwd=0.12, pitch_deg=45.0)
+    px, z = project(np.array([[0.0, 0.0, 0.8]]), centre, r, cam)
+    ex, ey = expected_pixel(640, 480, 6.0 - 0.12, 13.0 + CAM_UP_M - 0.8)
+    assert z[0] > 0 and abs(px[0, 0] - ex) < 1.5 and abs(px[0, 1] - ey) < 1.5, (px, ex, ey)
+    px, _ = project(np.array([[0.0, 2.0, 0.8]]), centre, r, cam)                 # 2 m north = to the LEFT
+    assert ex - 50 < px[0, 0] < ex - 30                                        # f 270 px * 2 m / 12.9 m
+    # the nadir case is unchanged: an object straight below is at the image centre
+    centre, r = camera_from_gazebo({**g, "x": 0.0}, cam_up=0.10)
+    px, _ = project(np.array([[0.0, 0.0, 0.0]]), centre, r, CameraModel(1280, 960, 99.7, 90.0))
+    assert abs(px[0, 0] - 640) < 1 and abs(px[0, 1] - 480) < 1
+    print("class vote + oblique camera OK")
+
+
 def test_traffic():
     """Drone-drone conflict prediction, right of way, traffic message, separation log."""
     from common.protocol import encode_msg, parse_msg
@@ -1015,6 +1169,10 @@ if __name__ == "__main__":
     test_inspection_photos()
     test_obstacle_map()
     test_town_world()
+    test_city_world()
+    test_vehicles_world_and_auto_label()
+    test_simple_tracker()
+    test_class_vote_and_oblique_camera()
     test_traffic()
     test_crossing_sim()
     test_lossy_link()
