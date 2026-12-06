@@ -1,0 +1,102 @@
+{
+  "_comment": "Driving vehicles of inspection_crowd.sdf: back and forth between start and end (metres East/North) at speed_mps; sim/scripts/move_objects.py.",
+  "world": "inspection_crowd",
+  "origin": {
+    "lat": 47.397971057728974,
+    "lon": 8.546163739800146
+  },
+  "movers": [
+    {
+      "name": "mover_00_van",
+      "kind": "van",
+      "cls": 0,
+      "class_name": "vehicle",
+      "start": [
+        -34.0,
+        -3.5
+      ],
+      "end": [
+        74.0,
+        -3.5
+      ],
+      "speed_mps": 4.6,
+      "phase": 0.47,
+      "length": 5.2,
+      "width": 2.0,
+      "height": 2.25,
+      "colour": "beige"
+    },
+    {
+      "name": "mover_01_van",
+      "kind": "van",
+      "cls": 0,
+      "class_name": "vehicle",
+      "start": [
+        -3.5,
+        -54.0
+      ],
+      "end": [
+        -3.5,
+        44.0
+      ],
+      "speed_mps": 6.1,
+      "phase": 0.936,
+      "length": 5.2,
+      "width": 2.0,
+      "height": 2.25,
+      "colour": "dark_blue"
+    },
+    {
+      "name": "mover_02_sedan",
+      "kind": "sedan",
+      "cls": 0,
+      "class_name": "vehicle",
+      "start": [
+        -34.0,
+        43.5
+      ],
+      "end": [
+        74.0,
+        43.5
+      ],
+      "speed_mps": 3.0,
+      "phase": 0.201,
+      "length": 4.6,
+      "width": 1.8,
+      "height": 1.45,
+      "colour": "green"
+    },
+    {
+      "name": "mover_03_sedan",
+      "kind": "sedan",
+      "cls": 0,
+      "class_name": "vehicle",
+      "start": [
+        53.5,
+        1.0
+      ],
+      "end": [
+        53.5,
+        36.0
+      ],
+      "speed_mps": 5.2,
+      "phase": 0.105,
+      "length": 4.6,
+      "width": 1.8,
+      "height": 1.45,
+      "colour": "beige"
+    }
+  ],
+  "parked": [
+    {
+      "name": "parked_vehicle_08_sedan",
+      "e": -24.597,
+      "n": -24.463
+    },
+    {
+      "name": "parked_vehicle_09_hatchback_blue",
+      "e": 40.0,
+      "n": -32.0
+    }
+  ]
+}

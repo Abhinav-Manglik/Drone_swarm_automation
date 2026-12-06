@@ -1,0 +1,27 @@
+{
+  "search_time_s": 135.0,
+  "n_lanes": 3,
+  "lane_spacing_m": 40.0,
+  "path_m": 410.0,
+  "targets_found": 2,
+  "targets": [
+    {
+      "target_id": 1,
+      "label": "red_target",
+      "lat": 47.398062954905235,
+      "lon": 8.546561393731057,
+      "n_obs": 102,
+      "error_m": 0.229,
+      "truth": "target_red"
+    },
+    {
+      "target_id": 2,
+      "label": "red_target",
+      "lat": 47.39761298321186,
+      "lon": 8.54696013757341,
+      "n_obs": 155,
+      "error_m": 0.192,
+      "truth": "target_far"
+    }
+  ]
+}

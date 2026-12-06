@@ -1,0 +1,89 @@
+{
+  "_comment": "Central settings of the surveillance modes (surveillance/). Edit and restart, or change the confidence live on the page. Paths are relative to the project folder.",
+
+  "models": {
+    "vehicles":   {"weights": "models/vehicles_yolo11n.pt", "imgsz": 960,
+                   "note": "the project's trained vehicle model (classes vehicle, decoy); read only"},
+    "people_sim": {"weights": "models/people_yolo11n.pt", "imgsz": 1280,
+                   "note": "people model trained on the simulator crowd world (sim/scripts/collect_people.sh + tools.train_yolo)"},
+    "coco":       {"weights": "models/yolo11n.pt", "imgsz": 960,
+                   "note": "pretrained YOLO11n, 80 COCO classes (person, car, bus, truck...): real photos and video"}
+  },
+
+  "modes": {
+    "pads": {
+      "label": "PADS (existing mission detector)",
+      "kind": "existing",
+      "about": "Unchanged: the running mission's own detector (red pads: colour detector; TARGETS=vehicles: the trained vehicle YOLO). Shown from the ground station; this page runs no detection of its own."
+    },
+    "moving_vehicles": {
+      "label": "Moving vehicles",
+      "kind": "moving",
+      "model": {"sim": "vehicles", "video": "coco"},
+      "classes": {"vehicles": ["vehicle"], "coco": ["car", "bus", "truck", "motorcycle"]},
+      "conf": 0.40,
+      "object_height_m": 0.8,
+      "tracking": {"gate_m": 3.0, "min_hits": 3, "max_missed_s": 2.0},
+      "moving_above_mps": 1.0,
+      "stopped_below_mps": 0.5,
+      "speed_window_s": 1.0
+    },
+    "people": {
+      "label": "People detection",
+      "kind": "people",
+      "model": {"sim": "people_sim", "video": "coco"},
+      "fallback_model": "coco",
+      "classes": {"people_sim": ["person"], "coco": ["person"]},
+      "conf": 0.35,
+      "object_height_m": 0.9,
+      "tracking": {"gate_m": 1.2, "min_hits": 3, "max_missed_s": 3.0},
+      "unique": {"merge_m": 1.0, "reid_window_s": 300}
+    }
+  },
+
+  "sources": {
+    "leader":    {"label": "Leader camera (straight down)", "tcp": 5601, "width": 1280, "height": 960,
+                  "hfov_deg": 99.7, "pitch_deg": 90.0, "cam_fwd_m": 0.0, "cam_up_m": 0.10},
+    "follower0": {"label": "Follower F0 camera (45° down)", "tcp": 5602, "width": 640, "height": 480,
+                  "hfov_deg": 99.7, "pitch_deg": 45.0, "cam_fwd_m": 0.12, "cam_up_m": 0.22},
+    "follower1": {"label": "Follower F1 camera (45° down)", "tcp": 5603, "width": 640, "height": 480,
+                  "hfov_deg": 99.7, "pitch_deg": 45.0, "cam_fwd_m": 0.12, "cam_up_m": 0.22}
+  },
+  "video_defaults": {
+    "_comment": "Video / photo sources have no drone pose: positions are pixels x metres_per_pixel (a fixed camera), and the area is given here.",
+    "metres_per_pixel": 0.05,
+    "monitored_area_m2": 2000
+  },
+
+  "crowd": {
+    "_comment": "Levels by people (unique people seen in the last window_s) OR density (people per 100 m2 of ground in view), whichever is higher. A level is entered at 'enter' and left only below 'leave' (hysteresis), and only after the new level has held for dwell_s.",
+    "window_s": 60,
+    "dwell_s": 10,
+    "levels": [
+      {"name": "low",    "people": {"enter": 0,  "leave": 0},  "density_per_100m2": {"enter": 0,   "leave": 0}},
+      {"name": "medium", "people": {"enter": 30, "leave": 25}, "density_per_100m2": {"enter": 1.0, "leave": 0.8}},
+      {"name": "high",   "people": {"enter": 80, "leave": 70}, "density_per_100m2": {"enter": 3.0, "leave": 2.5}}
+    ]
+  },
+
+  "deployment": {
+    "_comment": "Recommended drones = max(level minimum, people / people_per_drone, crowd area / coverage_m2_per_drone), never more than the fleet. Recommendation only: no drone is commanded by this module.",
+    "min_drones_by_level": {"low": 1, "medium": 2, "high": 4},
+    "people_per_drone": 25,
+    "coverage_m2_per_drone": 1500,
+    "crowd_margin_m": 5,
+    "fleet_size_without_gs": 2,
+    "dwell_s": 10
+  },
+
+  "notifications": {
+    "keep": 50,
+    "actions": {
+      "low": "Keep monitoring with the current drone.",
+      "medium": "Consider deploying additional drones to cover the crowd.",
+      "high": "Deploy additional drones now: large crowd."
+    }
+  },
+
+  "pipeline": {"max_fps": 4, "jpeg_quality": 80, "gs_url": "http://127.0.0.1:8080", "gs_poll_s": 1.0}
+}

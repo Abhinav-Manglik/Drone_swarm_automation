@@ -1,0 +1,99 @@
+{
+  "search_time_s": 203.3,
+  "n_lanes": 3,
+  "lane_spacing_m": 40.0,
+  "path_m": 410.0,
+  "targets_found": 10,
+  "targets": [
+    {
+      "target_id": 1,
+      "label": "vehicle",
+      "lat": 47.39780235925944,
+      "lon": 8.546110963126793,
+      "n_obs": 63,
+      "error_m": 3.131,
+      "truth": "vehicle_03_sedan"
+    },
+    {
+      "target_id": 2,
+      "label": "vehicle",
+      "lat": 47.397857944685754,
+      "lon": 8.546123748165636,
+      "n_obs": 17,
+      "error_m": 3.124,
+      "truth": "vehicle_03_sedan"
+    },
+    {
+      "target_id": 3,
+      "label": "vehicle",
+      "lat": 47.39833470198714,
+      "lon": 8.545862213042259,
+      "n_obs": 31,
+      "error_m": 2.258,
+      "truth": "vehicle_02_pickup"
+    },
+    {
+      "target_id": 4,
+      "label": "vehicle",
+      "lat": 47.398305227581005,
+      "lon": 8.545897955046664,
+      "n_obs": 19,
+      "error_m": 3.27,
+      "truth": "vehicle_02_pickup"
+    },
+    {
+      "target_id": 5,
+      "label": "vehicle",
+      "lat": 47.39758953391614,
+      "lon": 8.546987526642619,
+      "n_obs": 20,
+      "error_m": 3.844,
+      "truth": "vehicle_04_suv"
+    },
+    {
+      "target_id": 6,
+      "label": "vehicle",
+      "lat": 47.39761257199714,
+      "lon": 8.546933174340598,
+      "n_obs": 34,
+      "error_m": 2.505,
+      "truth": "vehicle_04_suv"
+    },
+    {
+      "target_id": 7,
+      "label": "vehicle",
+      "lat": 47.39793782286031,
+      "lon": 8.547097837218866,
+      "n_obs": 20,
+      "error_m": 22.694,
+      "truth": "vehicle_00_hatchback"
+    },
+    {
+      "target_id": 8,
+      "label": "vehicle",
+      "lat": 47.398069947698495,
+      "lon": 8.546830529537898,
+      "n_obs": 28,
+      "error_m": 3.629,
+      "truth": "vehicle_00_hatchback"
+    },
+    {
+      "target_id": 9,
+      "label": "vehicle",
+      "lat": 47.398112003094205,
+      "lon": 8.547052620451229,
+      "n_obs": 23,
+      "error_m": 18.381,
+      "truth": "vehicle_00_hatchback"
+    },
+    {
+      "target_id": 10,
+      "label": "vehicle",
+      "lat": 47.39836494064302,
+      "lon": 8.546964223243602,
+      "n_obs": 19,
+      "error_m": 3.325,
+      "truth": "vehicle_01_hatchback_blue"
+    }
+  ]
+}

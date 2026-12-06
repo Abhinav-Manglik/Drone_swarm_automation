@@ -1,0 +1,86 @@
+{
+  "result": "complete",
+  "mission_time_s": 249.8,
+  "leader_reported_targets": 2,
+  "search_done": true,
+  "inspected": 2,
+  "targets_total": 2,
+  "reassignments": 0,
+  "targets": [
+    {
+      "target_id": 1,
+      "label": "red_target",
+      "state": "done",
+      "note": "",
+      "lat": 47.398062954905235,
+      "lon": 8.546561393731057,
+      "follower": "F1",
+      "found_at_s": 88.1,
+      "wait_s": 0.0,
+      "flight_s": 8.6,
+      "inspect_s": 45.2,
+      "offset_m": 0.09,
+      "attempts": 1,
+      "reassigned": 0,
+      "photos": 8,
+      "seen": 8
+    },
+    {
+      "target_id": 2,
+      "label": "red_target",
+      "state": "done",
+      "note": "",
+      "lat": 47.39761298321186,
+      "lon": 8.54696013757341,
+      "follower": "F0",
+      "found_at_s": 117.6,
+      "wait_s": 0.0,
+      "flight_s": 18.1,
+      "inspect_s": 50.4,
+      "offset_m": 0.11,
+      "attempts": 1,
+      "reassigned": 0,
+      "photos": 8,
+      "seen": 8
+    }
+  ],
+  "followers": [
+    {
+      "name": "F0",
+      "distance_m": 190.9,
+      "inspected": 1,
+      "air_time_s": 266.7,
+      "landed": true,
+      "lost": false,
+      "lost_contact": 0,
+      "gave_way": 0,
+      "detours": 0,
+      "min_battery_pct": 50.0,
+      "last_contact_s": null
+    },
+    {
+      "name": "F1",
+      "distance_m": 103.5,
+      "inspected": 1,
+      "air_time_s": 247.4,
+      "landed": true,
+      "lost": false,
+      "lost_contact": 0,
+      "gave_way": 0,
+      "detours": 0,
+      "min_battery_pct": 50.0,
+      "last_contact_s": null
+    }
+  ],
+  "events": [],
+  "safety": {
+    "collisions": [],
+    "closest_drones": {
+      "pair": "F0-F1",
+      "distance_m": 5.79,
+      "horizontal_m": 2.91,
+      "vertical_m": 5.0,
+      "at_s": 50.4
+    }
+  }
+}

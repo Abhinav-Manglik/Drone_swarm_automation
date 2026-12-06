@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mission launcher</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --line:#30363d; --text:#e6edf3; --dim:#8b949e; --acc:#2f81f7;
+          --ok:#238636; --bad:#da3633; --warn:#d29922; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+  header { display:flex; align-items:center; gap:14px; padding:12px 20px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:17px; margin:0; }
+  .chip { font-size:12px; padding:2px 10px; border-radius:12px; background:#21262d; color:var(--dim); }
+  .chip.run { background:var(--ok); color:#fff; } .chip.stop { background:var(--warn); color:#111; }
+  main { display:grid; grid-template-columns: minmax(380px, 520px) 1fr; gap:16px; padding:16px 20px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:16px; }
+  h2 { font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--dim); margin:0 0 12px; }
+  label { display:block; font-size:12px; color:var(--dim); margin:12px 0 4px; }
+  select, input[type=number] { width:100%; padding:8px 10px; border-radius:6px; border:1px solid var(--line);
+          background:#0d1117; color:var(--text); font-size:14px; }
+  select#target { font-size:15px; font-weight:600; border-color:var(--acc); }
+  .row { display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px; }
+  .about { margin-top:8px; color:var(--dim); font-size:13px; min-height:38px; }
+  .check { display:flex; align-items:center; gap:8px; margin-top:12px; color:var(--dim); font-size:13px; }
+  .buttons { display:flex; gap:10px; margin-top:16px; flex-wrap:wrap; }
+  button { padding:9px 18px; border-radius:6px; border:1px solid var(--line); font-size:14px; font-weight:600;
+           cursor:pointer; background:#21262d; color:var(--text); }
+  button.start { background:var(--ok); border-color:var(--ok); color:#fff; }
+  button.stopb { background:var(--bad); border-color:var(--bad); color:#fff; }
+  button:disabled { opacity:.4; cursor:default; }
+  .err { color:#ff7b72; margin-top:10px; font-size:13px; min-height:18px; }
+  .status { font-size:15px; } .status b { color:#fff; }
+  .kv { display:grid; grid-template-columns:130px 1fr; gap:4px 10px; margin:10px 0; font-size:13px; }
+  .kv div:nth-child(odd) { color:var(--dim); }
+  .pages a, .pages span { display:flex; justify-content:space-between; align-items:center; padding:8px 10px;
+           border:1px solid var(--line); border-radius:6px; margin-bottom:6px; text-decoration:none; color:var(--text); }
+  .pages a:hover { border-color:var(--acc); }
+  .pages span { color:var(--dim); }
+  .dot { width:9px; height:9px; border-radius:50%; background:#484f58; display:inline-block; margin-right:8px; }
+  .dot.up { background:#3fb950; }
+  pre { background:#0d1117; border:1px solid var(--line); border-radius:6px; padding:10px; margin:0;
+        font:12px/1.4 ui-monospace, Menlo, monospace; color:#c9d1d9; white-space:pre-wrap; max-height:330px; overflow:auto; }
+  .note { color:var(--dim); font-size:12px; margin-top:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Mission launcher</h1>
+  <span id="chip" class="chip">idle</span>
+  <span class="chip" style="margin-left:auto">simulation only · runs sim/scripts/run_mission.sh / run_surveillance.sh</span>
+</header>
+<main>
+  <section>
+    <h2>Targets</h2>
+    <label for="target">What should the drones look for?</label>
+    <select id="target"></select>
+    <div id="about" class="about"></div>
+    <div class="row">
+      <div><label for="followers">Follower drones</label><select id="followers"></select></div>
+      <div><label for="loss">Radio packet loss</label><select id="loss"></select></div>
+      <div><label for="seed">Layout seed (0 = default)</label><input id="seed" type="number" min="0" max="9999" value="0"></div>
+    </div>
+    <label class="check"><input id="cams" type="checkbox" checked> show the live camera windows (leader + every follower)</label>
+    <label class="check" style="margin-top:4px"><input id="gui" type="checkbox"> show the Gazebo 3-D window (slower)</label>
+    <div class="buttons">
+      <button id="start" class="start">Start mission</button>
+      <button id="restart">Restart with this choice</button>
+      <button id="stop" class="stopb">Stop</button>
+    </div>
+    <div id="err" class="err"></div>
+    <div class="note">The target type is part of the simulated world, so it is chosen before a run starts.
+      To change it during a run, pick the new one and press <b>Restart with this choice</b>
+      (stops the current run, then starts the new one).<br><br>
+      The followers take off, hover at their own altitudes and <b>wait</b>: each one flies only when the
+      leader assigns it a target it has found. A full mission takes about 4–11 minutes and ends by itself.
+      Camera windows may open behind other windows.</div>
+  </section>
+
+  <section>
+    <h2>Status</h2>
+    <div id="status" class="status">Nothing running.</div>
+    <div id="kv" class="kv"></div>
+    <h2 style="margin-top:16px">Pages</h2>
+    <div id="pages" class="pages"></div>
+    <h2 style="margin-top:16px">Script output (latest lines)</h2>
+    <pre id="log">—</pre>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let OPTS = null, last = null;
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} :
+    {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+function fmt(s) { s = Math.round(s); return `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s`; }
+
+function showAbout() {
+  const t = OPTS.targets.find(t => t.key === $("target").value);
+  $("about").textContent = t.about;
+  $("loss").disabled = !t.packet_loss;
+  $("seed").disabled = !t.seed;
+}
+
+async function init() {
+  OPTS = await api("/api/options");
+  const groups = {};
+  for (const t of OPTS.targets) (groups[t.group] = groups[t.group] || []).push(t);
+  for (const [g, ts] of Object.entries(groups)) {
+    const og = document.createElement("optgroup"); og.label = g;
+    for (const t of ts) og.append(new Option(t.label, t.key));
+    $("target").append(og);
+  }
+  for (const n of OPTS.followers) $("followers").append(new Option(String(n), n));
+  $("followers").value = 2;
+  for (const p of OPTS.packet_loss) $("loss").append(new Option(p ? `${p * 100}% lost` : "none", p));
+  $("target").onchange = showAbout; showAbout();
+  $("start").onclick = start; $("stop").onclick = stop; $("restart").onclick = restart;
+  poll(); setInterval(poll, 2000);
+}
+
+function choice() {
+  return {target: $("target").value, followers: +$("followers").value, packet_loss: +$("loss").value,
+          seed: +$("seed").value || 0, gui: $("gui").checked, cameras: $("cams").checked};
+}
+
+async function start() {
+  $("err").textContent = "";
+  try { render(await api("/api/start", choice())); } catch (e) { $("err").textContent = e.message; }
+}
+async function stop() {
+  $("err").textContent = "";
+  if (last && last.running && !confirm("Stop the running mission?")) return;
+  try { render(await api("/api/stop", {})); } catch (e) { $("err").textContent = e.message; }
+}
+async function restart() {
+  $("err").textContent = "";
+  try {
+    if (last && last.running) {
+      if (!confirm("Stop the running mission and start the new choice?")) return;
+      await api("/api/stop", {});
+      $("status").innerHTML = "<b>Stopping the current run…</b> the new one starts as soon as it has stopped.";
+      for (let i = 0; i < 90; i++) {
+        await new Promise(r => setTimeout(r, 2000));
+        const s = await api("/api/status");
+        render(s);
+        if (!s.running && !s.stopping) break;
+      }
+    }
+    render(await api("/api/start", choice()));
+  } catch (e) { $("err").textContent = e.message; }
+}
+
+function render(s) {
+  last = s;
+  const chip = $("chip");
+  chip.className = "chip" + (s.stopping ? " stop" : s.running ? " run" : "");
+  chip.textContent = s.stopping ? "stopping…" : s.running ? "running" : "idle";
+  $("start").disabled = s.running || s.stopping;
+  $("stop").disabled = s.stopping;
+  $("restart").disabled = s.stopping;
+  const c = s.choice;
+  if (!c) { $("status").textContent = "Nothing running. Choose the targets and press Start."; $("kv").innerHTML = ""; }
+  else {
+    $("status").innerHTML = s.running
+      ? `<b>Running:</b> ${c.label}<br><span style="color:var(--dim)">${s.phase}</span>`
+      : `<b>${s.stopping ? "Stopping" : "Finished"}:</b> ${c.label}` +
+        (s.exit_code !== null && !s.stopping ? ` <span style="color:var(--dim)">(exit code ${s.exit_code})</span>` : "");
+    $("kv").innerHTML = [["Time", fmt(s.elapsed_s)], ["Followers", c.followers],
+      ["Packet loss", c.packet_loss ? `${c.packet_loss * 100}%` : "none"], ["Layout seed", c.seed || "default"],
+      ["Camera windows", c.cameras ? "shown" : "hidden"], ["Gazebo window", c.gui ? "shown" : "hidden"], ["Script", c.script]]
+      .map(([k, v]) => `<div>${k}</div><div>${v}</div>`).join("");
+  }
+  $("pages").innerHTML = s.pages.map(p => p.up
+    ? `<a href="http://127.0.0.1:${p.port}/" target="_blank"><span><i class="dot up"></i>${p.name}</span><span>:${p.port} ↗</span></a>`
+    : `<span><span><i class="dot"></i>${p.name}</span><span>:${p.port} · not running</span></span>`).join("");
+  $("log").textContent = s.log.length ? s.log.join("\n") : "—";
+  $("log").scrollTop = 1e9;
+}
+
+async function poll() { try { render(await api("/api/status")); } catch (e) { /* page server restarting */ } }
+init();
+</script>
+</body>
+</html>

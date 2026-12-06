@@ -1,0 +1,41 @@
+{
+  "_comment": "Crowd centres in inspection_crowd.sdf, seed 11.",
+  "origin": {
+    "lat": 47.397971057728974,
+    "lon": 8.546163739800146
+  },
+  "targets": [
+    {
+      "name": "crowd_0",
+      "east_m": 27.97,
+      "north_m": 18.41,
+      "lat": 47.3981366222362,
+      "lon": 8.546535346074506,
+      "people": 63
+    },
+    {
+      "name": "crowd_1",
+      "east_m": 70.28,
+      "north_m": -27.69,
+      "lat": 47.39772203178548,
+      "lon": 8.547097464629019,
+      "people": 29
+    },
+    {
+      "name": "crowd_2",
+      "east_m": 26.64,
+      "north_m": -9.4,
+      "lat": 47.39788652095334,
+      "lon": 8.546517674164079,
+      "people": 10
+    },
+    {
+      "name": "crowd_3",
+      "east_m": 44.12,
+      "north_m": 38.12,
+      "lat": 47.39831387763117,
+      "lon": 8.546749915130135,
+      "people": 5
+    }
+  ]
+}
