@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Follower drones · target finding + YOLO</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #151b23; --panel2: #1b222c; --line: #2a3340; --text: #dfe6ee; --dim: #8b98a8;
+    --target: #3fb950; --vehicle: #39c5cf; --other: #f0883e; --aim: #f2cc60; --bad: #f85149; --acc: #58a6ff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 14px;
+    background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+  header h1 { font-size: 15px; margin: 0 8px 0 0; font-weight: 600; }
+  .tabs { display: flex; gap: 4px; }
+  .tab { background: none; border: 1px solid transparent; color: var(--dim); padding: 5px 12px; border-radius: 6px;
+    font: inherit; font-weight: 600; cursor: pointer; }
+  .tab.on { background: var(--panel2); border-color: var(--line); color: var(--text); }
+  .chip { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 11px; font-weight: 600;
+    background: var(--panel2); border: 1px solid var(--line); color: var(--dim); white-space: nowrap; }
+  .chip.on { color: #fff; background: #1f6f3a; border-color: #2c8a4b; }
+  .grow { flex: 1; }
+  .page { padding: 12px 14px; display: none; }
+  .page.on { display: block; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--dim); margin: 0 0 8px;
+    font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .muted { color: var(--dim); }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+  th { text-align: left; color: var(--dim); font-weight: 600; padding: 5px 6px; border-bottom: 1px solid var(--line); }
+  td { padding: 6px; border-bottom: 1px solid #202834; vertical-align: top; }
+  tr.sel td { background: #1d2733; }
+  .badge { padding: 1px 7px; border-radius: 9px; font-size: 11px; font-weight: 700; color: #0d1117; white-space: nowrap; }
+  .b-ok { background: var(--target); } .b-bad { background: var(--bad); color: #fff; } .b-run { background: var(--acc); }
+  .b-wait { background: #6e7681; color: #fff; } .b-vehicle { background: var(--vehicle); } .b-other { background: var(--other); }
+  button.link { background: var(--panel2); border: 1px solid var(--line); color: var(--text); border-radius: 5px;
+    padding: 2px 8px; font: inherit; font-size: 12px; cursor: pointer; }
+  button.link:hover { border-color: var(--acc); }
+  .bar { display: inline-block; width: 70px; height: 6px; background: var(--panel2); border-radius: 3px;
+    vertical-align: middle; margin-left: 6px; overflow: hidden; }
+  .bar > div { height: 100%; }
+
+  /* part 1: the 4 steps */
+  .mission { display: flex; gap: 14px; align-items: baseline; flex-wrap: wrap; font-size: 14px; margin-bottom: 12px; }
+  .mission b { font-size: 16px; }
+  .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 22px; margin-bottom: 12px; }
+  .step { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; position: relative; }
+  .step:not(:last-child)::after { content: "➜"; position: absolute; right: -19px; top: 38%; color: var(--dim); font-size: 16px; }
+  .step .n { display: inline-flex; width: 22px; height: 22px; border-radius: 50%; background: var(--acc); color: #0d1117;
+    font-weight: 700; align-items: center; justify-content: center; margin-right: 6px; }
+  .step h3 { margin: 0 0 6px; font-size: 13px; display: flex; align-items: center; }
+  .step .how { color: var(--dim); font-size: 12px; margin-bottom: 8px; min-height: 52px; }
+  .step .big { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .step .line { font-size: 12px; }
+  #ttab tr { cursor: pointer; }
+  #ttab tr.pick td { background: #1d2733; }
+  .gps { font-family: ui-monospace, Menlo, monospace; font-size: 12px; white-space: nowrap; }
+  .calc { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .cbox { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .cbox h3 { margin: 0 0 6px; font-size: 13px; display: flex; align-items: center; }
+  .cbox .n { display: inline-flex; width: 20px; height: 20px; border-radius: 50%; background: var(--acc); color: #0d1117;
+    font-weight: 700; align-items: center; justify-content: center; margin-right: 6px; font-size: 12px; }
+  .f { font-family: ui-monospace, Menlo, monospace; font-size: 12px; background: #0d1117; border: 1px solid var(--line);
+    border-radius: 6px; padding: 6px 8px; margin: 6px 0; white-space: pre-wrap; line-height: 1.55; }
+  .cbox p { margin: 4px 0; font-size: 12.5px; }
+  .cbox table td, .cbox table th { padding: 3px 5px; }
+  @media (max-width: 1050px) { .calc { grid-template-columns: 1fr; } }
+  @media (max-width: 1050px) { .steps { grid-template-columns: 1fr 1fr; } .step::after { display: none; } }
+
+  /* part 2: YOLO */
+  .yolo { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 12px; }
+  .controls { display: flex; gap: 10px; align-items: center; font-size: 12px; color: var(--dim); font-weight: 400;
+    text-transform: none; letter-spacing: 0; }
+  select { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 2px 4px; }
+  label { color: var(--text); }
+  #viewer { background: #000; border-radius: 6px; overflow: hidden; }
+  #viewer canvas { display: block; width: 100%; height: auto; }
+  #viewer .empty { padding: 110px 20px; text-align: center; color: var(--dim); }
+  .verdict { font-size: 14px; font-weight: 600; margin: 8px 0 2px; }
+  .verdict.ok { color: var(--target); } .verdict.no { color: var(--bad); } .verdict.na { color: var(--dim); }
+  .caption { color: var(--dim); font-size: 12px; }
+  .caption b { color: var(--text); }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--dim); text-transform: none;
+    letter-spacing: 0; font-weight: 400; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  .tile { background: #000; border-radius: 6px; overflow: hidden; cursor: pointer; position: relative; margin-bottom: 8px; }
+  .tile canvas { display: block; width: 100%; height: auto; }
+  .tile .lbl { position: absolute; left: 0; right: 0; bottom: 0; padding: 3px 7px; font-size: 11px; background: rgba(0,0,0,.65); }
+  .tile .none { padding: 34px 10px; text-align: center; color: var(--dim); font-size: 12px; }
+  .cls { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid #202834; }
+  .cls .id { color: var(--dim); width: 18px; }
+  .cls .name { flex: 1; font-weight: 600; }
+  .strip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; }
+  .thumb { flex: 0 0 auto; width: 150px; cursor: pointer; border: 2px solid transparent; border-radius: 6px;
+    background: var(--panel2); overflow: hidden; }
+  .thumb.sel { border-color: var(--aim); }
+  .thumb canvas { display: block; width: 100%; height: auto; }
+  .thumb .t { padding: 3px 6px; font-size: 11px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .thumb .t b { color: var(--text); }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 3px; }
+  @media (max-width: 980px) { .yolo { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Follower drones</h1>
+  <div class="tabs">
+    <button class="tab on" data-p="p1">1 · How the follower finds the target</button>
+    <button class="tab" data-p="p2">2 · YOLO detection</button>
+  </div>
+  <span class="grow"></span>
+  <span class="chip" id="src">…</span>
+  <span class="chip" id="model">model …</span>
+</header>
+
+<!-- ============ PART 1: the 4 steps ============ -->
+<div class="page on" id="p1">
+  <div class="mission" id="mission"></div>
+  <div class="steps">
+    <div class="step"><h3><span class="n">1</span>Leader finds it</h3>
+      <div class="how">Flies a survey at 25–35 m, camera straight down. YOLO finds vehicles; each box is turned into GPS
+        coordinates. A target needs ≥ 5 sightings, ≥ 60% of them "vehicle".</div>
+      <div id="s1"></div></div>
+    <div class="step"><h3><span class="n">2</span>Leader sends it</h3>
+      <div class="how">Sends the target's GPS position by radio (UDP) to a free follower (the assignment with the shortest total flight), which confirms.
+        Resent until confirmed; re-assigned if a follower fails.</div>
+      <div id="s2"></div></div>
+    <div class="step"><h3><span class="n">3</span>Follower flies there</h3>
+      <div class="how">Flies to the GPS point in its own height layer, around buildings and trees, giving way to other
+        drones; then descends to its inspection height (F0 8 m, F1 13 m).</div>
+      <div id="s3"></div></div>
+    <div class="step"><h3><span class="n">4</span>Follower checks it</h3>
+      <div class="how">Circles 6 m around it, camera 45° down, 8 photos. YOLO must find a vehicle where the target has
+        to appear in the photo (the aim point).</div>
+      <div id="s4"></div></div>
+  </div>
+
+  <section>
+    <h2>Every target, step by step</h2>
+    <table>
+      <thead><tr><th>Target</th><th>GPS position (lat, lon)</th><th>1 · Found by the leader</th><th>2 · Sent to</th>
+        <th>3 · Flight</th><th>4 · Follower's photo check</th><th>YOLO check (this dashboard)</th><th></th></tr></thead>
+      <tbody id="ttab"><tr><td colspan="8" class="muted">No mission yet.</td></tr></tbody>
+    </table>
+    <div class="muted" style="font-size:12px;margin-top:6px">Click a target row to see the calculation below.</div>
+  </section>
+
+  <section id="calcsec">
+    <h2>The calculation: how target <span id="calcid"></span> is found <span class="grow"></span>
+      <select id="calcsel"></select></h2>
+    <div class="calc" id="calc"><div class="muted">No target yet.</div></div>
+  </section>
+
+  <section>
+    <h2>Followers now</h2>
+    <table>
+      <thead><tr><th>Follower</th><th>State</th><th>Target</th><th>Height</th><th>Distance to target</th>
+        <th>Targets inspected</th><th>Flown</th></tr></thead>
+      <tbody id="ftab"></tbody>
+    </table>
+  </section>
+</div>
+
+<!-- ============ PART 2: YOLO detection ============ -->
+<div class="page" id="p2">
+  <div class="yolo">
+    <div>
+      <section>
+        <h2>Captured image <span class="grow"></span>
+          <span class="controls">
+            <label><input type="checkbox" id="follow" checked> newest</label>
+            <select id="fsrc"><option value="">all images</option><option value="live">live camera</option>
+              <option value="photo">inspection photos</option></select>
+            <select id="ffol"><option value="">all followers</option></select>
+            <select id="ftgt"><option value="">all targets</option></select>
+          </span>
+        </h2>
+        <div id="viewer"><div class="empty" id="empty">Waiting for images from the follower drones…</div>
+          <canvas id="big" hidden></canvas></div>
+        <div class="verdict na" id="verdict"></div>
+        <div class="caption" id="caption"></div>
+      </section>
+      <section>
+        <h2>Objects detected <span class="grow"></span>
+          <span class="legend">
+            <span><span class="sw" style="background:var(--target)"></span>target</span>
+            <span><span class="sw" style="background:var(--vehicle)"></span>other vehicle</span>
+            <span><span class="sw" style="background:var(--other)"></span>other object</span>
+            <span><span class="sw" style="background:var(--aim)"></span>aim point</span>
+          </span>
+        </h2>
+        <table>
+          <thead><tr><th>#</th><th>Role</th><th>Class</th><th>Confidence</th><th>Box (x1, y1 – x2, y2 px)</th><th>From aim point</th></tr></thead>
+          <tbody id="dets"><tr><td colspan="6" class="muted">No image selected.</td></tr></tbody>
+        </table>
+      </section>
+    </div>
+    <div>
+      <section>
+        <h2>Live cameras</h2>
+        <div id="live"></div>
+      </section>
+      <section>
+        <h2>Model categories</h2>
+        <div class="muted" style="font-size:12px;margin-bottom:4px">From the model file's own class labels.</div>
+        <div id="classes"></div>
+      </section>
+    </div>
+  </div>
+  <section>
+    <h2>All images (newest first) <span class="grow"></span><span class="controls" id="histn"></span></h2>
+    <div class="strip" id="strip"></div>
+  </section>
+</div>
+
+<script>
+const S = { calcId: null, info: null, pipe: null, caps: [], byId: new Map(), last: 0, sel: null, selDet: null, imgs: new Map(),
+            totals: {}, followers: new Set(), targets: new Set() };
+const COL = { target: '#3fb950', vehicle: '#39c5cf', other: '#f0883e', aim: '#f2cc60' };
+const ROLE = { target: ['TARGET', 'b-ok'], vehicle: ['other vehicle', 'b-vehicle'], other: ['other object', 'b-other'] };
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const fmtT = t => new Date(t * 1000).toLocaleTimeString();
+const num = (v, d = 1) => v == null ? '–' : (+v).toFixed(d);
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+// ---------------- tabs ----------------
+function showTab(p) {
+  for (const b of document.querySelectorAll('.tab')) b.classList.toggle('on', b.dataset.p === p);
+  for (const d of document.querySelectorAll('.page')) d.classList.toggle('on', d.id === p);
+  window.scrollTo(0, 0);
+  if (p === 'p2') { renderStrip(); showSelected(); renderLive(); }
+}
+for (const b of document.querySelectorAll('.tab')) b.onclick = () => showTab(b.dataset.p);
+
+// ---------------- part 1 ----------------
+const STATE = {                     // task states of common/coordination.py
+  done: ['inspected', 'b-ok'], assigned: ['flying there', 'b-run'], inspecting: ['circling it', 'b-run'],
+  waiting: ['waiting', 'b-wait'], found: ['found', 'b-wait'], failed: ['failed', 'b-bad'],
+  duplicate: ['duplicate', 'b-wait'], rejected: ['refused', 'b-bad'],
+};
+const stateBadge = s => { const [t, c] = STATE[s] || [s || '?', 'b-wait']; return `<span class="badge ${c}">${esc(t)}</span>`; };
+const DSTATE = { busy: 'on a target', idle: 'free', returning: 'flying home', landed: 'landed', takeoff: 'taking off' };
+
+function renderPipeline() {
+  const p = S.pipe; if (!p) return;
+  const live = p.source === 'live';
+  $('src').className = 'chip' + (live ? ' on' : '');
+  $('src').textContent = live ? 'live mission' : p.source === 'last' ? `last mission (saved ${p.when})` : 'no mission';
+  const T = p.targets.filter(t => t.state !== 'duplicate'), m = p.mission || {}, L = p.leader || {};
+  if (p.source === 'none') {
+    $('mission').innerHTML = '<span class="muted">No mission running and none recorded yet. Start one with ' +
+      '<b>TARGETS=vehicles N_FOLLOWERS=2 sim/scripts/run_mission.sh</b>; this page follows it live.</span>';
+  } else {
+    $('mission').innerHTML = `<span>${live ? 'Live mission' : 'Last mission'}:</span>` +
+      `<b>${m.inspected ?? 0} / ${m.total ?? T.length} targets inspected</b>` +
+      `<span class="muted">${live ? `${num(m.time_s, 0)} s since start · ${esc(m.phase || '')}` :
+        `${esc(m.phase || '')} in ${num(m.time_s, 0)} s · ${m.reassignments ?? 0} re-assigned`}</span>`;
+  }
+  // step cards
+  const found = T.length, falseT = T.filter(t => t.error_m != null && t.error_m > 3).length;
+  $('s1').innerHTML = `<div class="big">${found}</div><div class="line">${plural(found, 'target')} found` +
+    `${L.search_done ? ' · search finished' : live ? ' · searching…' : ''}</div>` +
+    (live && L.alt != null ? `<div class="line muted">leader at ${num(L.alt)} m, ${num(L.speed)} m/s</div>` : '') +
+    (falseT ? `<div class="line" style="color:var(--bad)">${falseT} with no real vehicle there (false target)</div>` : '');
+  const sent = T.filter(t => t.follower).length, waiting = T.filter(t => !t.follower && t.state !== 'done').length;
+  const re = T.reduce((a, t) => a + (t.reassigned || 0), 0);
+  $('s2').innerHTML = `<div class="big">${sent} / ${found}</div><div class="line">sent to a follower</div>` +
+    `<div class="line muted">${waiting} waiting for a free follower · ${re} re-assigned</div>`;
+  $('s3').innerHTML = p.drones.map(d => {
+    const tgt = d.target != null ? ` → target #${d.target}` : '';
+    const dist = d.dist_to_target != null ? `, ${num(d.dist_to_target)} m away` : '';
+    return `<div class="line"><b>${esc(d.name)}</b>: ${esc(DSTATE[d.state] || d.state || '?')}${tgt}${dist}</div>`;
+  }).join('') || '<div class="line muted">no follower data</div>';
+  const done = T.filter(t => t.state === 'done'), ph = done.reduce((a, t) => a + (t.photos || 0), 0),
+        seen = done.reduce((a, t) => a + (t.seen || 0), 0);
+  const yP = T.reduce((a, t) => a + (t.yolo ? t.yolo.photos : 0), 0), yI = T.reduce((a, t) => a + (t.yolo ? t.yolo.identified : 0), 0);
+  $('s4').innerHTML = `<div class="big">${done.length} / ${found}</div><div class="line">inspected</div>` +
+    `<div class="line muted">target seen in ${seen} / ${ph} follower photos</div>` +
+    (yP ? `<div class="line muted">YOLO check here: ${yI} / ${yP} photos</div>` : '');
+  // targets table
+  $('ttab').innerHTML = T.map(t => {
+    const s1 = [`at ${num(t.found)} s`, esc(t.label || '')];
+    if (t.sightings != null) s1.push(`${t.sightings} sightings`);
+    let truth = '';
+    if (t.error_m != null) truth = t.error_m <= 3 ? `<div class="muted">${num(t.error_m)} m from a real vehicle</div>` :
+      `<div style="color:var(--bad)">no real vehicle there (nearest ${num(t.error_m, 0)} m): false target</div>`;
+    const s2 = t.follower ? `<b>${esc(t.follower)}</b>${t.wait != null ? `<div class="muted">waited ${num(t.wait)} s</div>` : ''}` +
+      (t.reassigned ? `<div class="muted">re-assigned ${t.reassigned}×</div>` : '') : '<span class="muted">–</span>';
+    const dr = p.drones.find(d => d.target === t.id);
+    const s3 = stateBadge(t.state === 'assigned' && dr && dr.on_circle ? 'inspecting' : t.state) + (t.flight != null ? `<div class="muted">flight ${num(t.flight)} s</div>` : '') +
+      (t.offset != null ? `<div class="muted">${num(t.offset, 2)} m over the target</div>` : '') +
+      (t.note ? `<div class="muted">${esc(t.note)}</div>` : '');
+    const pct = t.photos ? 100 * t.seen / t.photos : 0;
+    const s4 = t.photos ? `seen in <b>${t.seen} / ${t.photos}</b><span class="bar"><div style="width:${pct}%;background:${pct >= 50 ? 'var(--target)' : 'var(--bad)'}"></div></span>`
+      : '<span class="muted">no photos yet</span>';
+    let y = '<span class="muted">–</span>';
+    if (t.yolo) {
+      const yp = 100 * t.yolo.identified / t.yolo.photos;
+      const inst = Object.entries(t.yolo.instead || {}).map(([k, v]) => `${k} ${v}×`).join(', ');
+      y = `vehicle in <b>${t.yolo.identified} / ${t.yolo.photos}</b><span class="bar"><div style="width:${yp}%;background:${yp >= 50 ? 'var(--target)' : 'var(--bad)'}"></div></span>` +
+        (t.yolo.mean_conf != null ? `<div class="muted">mean confidence ${Math.round(100 * t.yolo.mean_conf)}%</div>` : '') +
+        (inst ? `<div class="muted">at the aim point instead: ${esc(inst)}</div>` : '');
+    }
+    const btn = t.yolo ? `<button class="link" data-t="${t.id}">photos ›</button>` : '';
+    const gps = t.lat != null ? `<div class="gps">${t.lat.toFixed(7)}, ${t.lon.toFixed(7)}</div>` +
+      (t.truth_gps && t.error_m <= 3 ? `<div class="muted">real vehicle ${t.error_m.toFixed(2)} m away</div>` : '') : '–';
+    return `<tr data-id="${t.id}" class="${S.calcId === t.id ? 'pick' : ''}"><td><b>#${t.id}</b></td><td>${gps}</td><td>${s1.join(' · ')}${truth}</td><td>${s2}</td><td>${s3}</td><td>${s4}</td><td>${y}</td><td>${btn}</td></tr>`;
+  }).join('') || '<tr><td colspan="8" class="muted">No target found yet.</td></tr>';
+  for (const tr of $('ttab').querySelectorAll('tr[data-id]'))
+    tr.onclick = e => { if (e.target.closest('button')) return; S.calcId = +tr.dataset.id; renderPipeline(); };
+  renderCalc(T);
+  for (const b of $('ttab').querySelectorAll('button[data-t]')) b.onclick = () => {
+    $('fsrc').value = 'photo'; $('ffol').value = ''; ensureOpt($('ftgt'), b.dataset.t, `target #${b.dataset.t}`);
+    $('ftgt').value = b.dataset.t; $('follow').checked = true; filterChanged(); showTab('p2');
+  };
+  $('ftab').innerHTML = p.drones.map(d => `<tr><td><b>${esc(d.name)}</b></td><td>${esc(DSTATE[d.state] || d.state || '?')}` +
+    `${d.on_circle ? ' <span class="badge b-run">circling the target</span>' : ''}</td>` +
+    `<td>${d.target != null ? '#' + d.target : '–'}</td><td>${d.alt != null ? num(d.alt) + ' m' : '–'}</td>` +
+    `<td>${d.dist_to_target != null ? num(d.dist_to_target) + ' m' : '–'}</td><td>${d.inspected ?? '–'}</td>` +
+    `<td>${d.dist != null ? num(d.dist, 0) + ' m' : '–'}</td></tr>`).join('') ||
+    '<tr><td colspan="7" class="muted">No follower data.</td></tr>';
+}
+
+// ---------------- the calculation for one target ----------------
+const f7 = v => v == null ? '–' : (+v).toFixed(7);
+function renderCalc(T) {
+  const sel = $('calcsel');
+  const ids = T.map(t => t.id);
+  if (S.calcId == null || !ids.includes(S.calcId)) {
+    const active = T.find(t => t.state === 'assigned') || T[T.length - 1];
+    S.calcId = active ? active.id : null;
+  }
+  sel.innerHTML = T.map(t => `<option value="${t.id}">target #${t.id}</option>`).join('');
+  sel.value = S.calcId ?? '';
+  const t = T.find(x => x.id === S.calcId);
+  $('calcid').textContent = t ? '#' + t.id : '';
+  if (!t || t.lat == null) { $('calc').innerHTML = '<div class="muted">No target yet.</div>'; return; }
+  const c = t.calc || {}, L = c.leader, F = c.follower, I = c.inspection;
+  const boxes = [];
+  // 1 leader
+  boxes.push(`<div class="cbox"><h3><span class="n">1</span>Leader: camera pixel → GPS</h3>
+    <p>Downward camera ${L.width}×${L.height} px, field of view ${L.hfov_deg}°. Focal length in pixels:</p>
+    <div class="f">f = (${L.width}/2) / tan(${L.hfov_deg}°/2) = ${L.f_px} px
+at ${L.alt_m} m: 1 px = ${L.alt_m} / ${L.f_px} = ${L.cm_per_px} cm on the ground
+one image covers ${L.footprint_w_m} m × ${L.footprint_h_m} m</div>
+    <p>For every sighting, the centre (u, v) of the YOLO box becomes a ray, rotated by the drone's heading and tilt
+      (and delayed by the camera latency 0.38 s), and is followed down to the ground:</p>
+    <div class="f">ray   = ((u − ${L.width / 2}) / f, (v − ${L.height / 2}) / f, 1)
+ray_NED = R(heading, pitch, roll) · R(camera mount) · ray
+t       = altitude / ray_NED.down
+north, east = t · ray_NED.north, t · ray_NED.east   (metres from the drone)
+lat = lat_drone + north / R_earth        lon = lon_drone + east / (R_earth · cos lat)</div>
+    <p>${t.sightings != null ? `${t.sightings} sightings` : 'All sightings'} of this object are averaged (outliers > 15 m dropped):</p>
+    <div class="f"><b>target #${t.id} = ${f7(t.lat)}, ${f7(t.lon)}</b>${t.truth_gps && t.error_m <= 3 ?
+      `
+real vehicle (simulator) = ${f7(t.truth_gps.lat)}, ${f7(t.truth_gps.lon)}  (${esc(t.truth_gps.name)})
+error = ${t.error_m.toFixed(2)} m` :
+      t.error_m != null ? `
+no real vehicle within 3 m (nearest ${t.error_m.toFixed(1)} m): a false target` : ''}</div></div>`);
+  // 2 radio
+  boxes.push(`<div class="cbox"><h3><span class="n">2</span>Leader → follower: the target message</h3>
+    <p>The leader broadcasts the target by UDP (TargetPacket) and keeps resending it as the estimate improves.
+      The coordinator gives waiting targets to idle followers with an optimal assignment (smallest total flight
+      distance, not simply nearest-first)${t.follower ? `: <b>${esc(t.follower)}</b>` : ''}. The follower must acknowledge, or
+      the target goes to another follower.</p>
+    <div class="f">{ "target_id": ${t.id}, "label": "${esc(t.label || '')}",
+  "lat": ${f7(t.lat)}, "lon": ${f7(t.lon)},
+  "n_obs": ${t.sightings ?? "…"}, "confidence": …, "leader_rel_alt_m": …, "seq": … }</div>
+    <p class="muted">The follower is given only these coordinates: it does not search for the target itself.</p>
+  </div>`);
+  // 3 follower flight
+  if (F) {
+    boxes.push(`<div class="cbox"><h3><span class="n">3</span>Follower: distance and direction to the GPS point</h3>
+      <p>From ${esc(F.from)} (${f7(F.from_lat)}, ${f7(F.from_lon)}) to the target:</p>
+      <div class="f">Δlat = ${F.dlat_deg}°   Δlon = ${F.dlon_deg}°
+north = Δlat · R_earth = ${F.north_m} m
+east  = Δlon · R_earth · cos(lat) = ${F.east_m} m
+haversine: a = sin²(Δφ/2) + cos φ1 · cos φ2 · sin²(Δλ/2) = ${F.a.toExponential(4)}
+<b>distance = 2 R_earth · asin(√a) = ${F.distance_m} m</b>
+<b>bearing  = atan2(sin Δλ · cos φ2, cos φ1 sin φ2 − sin φ1 cos φ2 cos Δλ) = ${F.bearing_deg}°</b></div>
+      <p>It flies there in its own height layer, around buildings and trees, then descends over the point to
+        <b>${I ? I.alt_m : '–'} m</b>${t.offset != null ? `; it ended up <b>${t.offset.toFixed(2)} m</b> from the target's GPS point` : ''}.</p></div>`);
+  } else {
+    boxes.push(`<div class="cbox"><h3><span class="n">3</span>Follower: distance and direction</h3>
+      <p class="muted">Not assigned to a follower yet.</p></div>`);
+  }
+  // 4 inspection
+  if (I) {
+    const rows = I.points.map(p => `<tr><td>${p.k}</td><td class="gps">${f7(p.lat)}, ${f7(p.lon)}</td><td>${p.from_deg}°</td><td>${p.camera_heading_deg}°</td></tr>`).join('');
+    boxes.push(`<div class="cbox" style="grid-column: 1 / -1"><h3><span class="n">4</span>Follower: inspection circle and where the target must appear</h3>
+      <div class="calc" style="grid-template-columns: 1fr 1fr">
+      <div><p>${I.points.length} photo points on a circle of ${I.radius_m} m around the target GPS, at ${I.alt_m} m, camera turned to face the centre:</p>
+        <table><thead><tr><th>Photo</th><th>Follower GPS</th><th>Seen from</th><th>Camera heading</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div><p>The camera looks 45° down. Where the target appears in the 640×480 photo:</p>
+        <div class="f">camera height above the vehicle h = ${I.alt_m} + 0.22 − 0.8 = ${I.h_cam_m} m
+angle below the horizon = atan(h / ${I.radius_m}) = ${I.depression_deg}°
+below the camera axis   = ${I.depression_deg}° − 45° = ${I.below_axis_deg}°
+f = 320 / tan(99.7°/2) = ${I.f_px} px
+<b>aim point = (320, 240 + f · tan ${I.below_axis_deg}°) = (${I.aim_u}, ${I.aim_v})</b></div>
+        <p>YOLO runs on each photo. The target counts as <b>seen</b> only if a <b>vehicle</b> box lies within 30% of half
+          the image width (96 px) of this point, or covers it.${t.photos ? ` Result: seen in <b>${t.seen} / ${t.photos}</b> photos.` : ''}</p></div>
+      </div></div>`);
+  }
+  $('calc').innerHTML = boxes.join('');
+}
+$('calcsel').onchange = () => { S.calcId = +$('calcsel').value; renderPipeline(); };
+
+// ---------------- part 2 ----------------
+function img(cap, cb) {
+  let im = S.imgs.get(cap.id);
+  if (im && im.complete && im.naturalWidth) return cb(im);
+  if (!im) { im = new Image(); im.src = `/img/${cap.id}.jpg`; S.imgs.set(cap.id, im); }
+  im.addEventListener('load', () => cb(im), { once: true });
+}
+
+function draw(canvas, cap, im, opts = {}) {
+  const k = opts.scale || 1;
+  canvas.width = cap.w * k; canvas.height = cap.h * k;
+  const g = canvas.getContext('2d');
+  g.drawImage(im, 0, 0, canvas.width, canvas.height);
+  const lw = Math.max(1.5, 2.6 * k);
+  if (cap.aim) {
+    const [ax, ay] = cap.aim.map(v => v * k), r = 9 * k + 4;
+    g.strokeStyle = COL.aim; g.lineWidth = Math.max(1, 1.5 * k);
+    g.beginPath(); g.moveTo(ax - r, ay); g.lineTo(ax + r, ay); g.moveTo(ax, ay - r); g.lineTo(ax, ay + r); g.stroke();
+  }
+  const order = cap.detections.map((d, i) => [d, i]).sort((a, b) => (a[0].role === 'target') - (b[0].role === 'target'));
+  for (const [d, i] of order) {
+    const [x1, y1, x2, y2] = d.box.map(v => v * k), c = COL[d.role];
+    g.lineWidth = d.role === 'target' ? lw * 1.5 : lw; g.strokeStyle = c;
+    if (opts.labels && S.selDet === i) { g.shadowColor = '#fff'; g.shadowBlur = 8; }
+    g.strokeRect(x1, y1, x2 - x1, y2 - y1); g.shadowBlur = 0;
+    if (opts.labels) {
+      const text = `${d.role === 'target' ? 'TARGET · ' : ''}${d.name} ${(d.conf * 100).toFixed(0)}%`;
+      const fs = Math.round(12 * Math.max(1, k));
+      g.font = `600 ${fs}px -apple-system, sans-serif`;
+      const tw = g.measureText(text).width + 8, th = fs + 5, ty = y1 - th < 0 ? y2 : y1 - th;
+      g.fillStyle = c; g.fillRect(x1, ty, tw, th);
+      g.fillStyle = '#0d1117'; g.fillText(text, x1 + 4, ty + th - 4);
+    }
+  }
+}
+
+const capTitle = c => c.source === 'live' ? `${c.follower} live camera` : `${c.follower} · photo ${c.view} of target #${c.target_id}`;
+
+function verdictOf(c) {
+  if (!c.aim) return ['na', `${c.follower} is not circling a target right now: all objects shown, none is the target.`];
+  const t = c.target_index != null ? c.detections[c.target_index] : null;
+  if (t) return ['ok', `Target${c.target_id != null ? ` #${c.target_id}` : ''} identified: ${t.name}, ${(t.conf * 100).toFixed(0)}% confidence.`];
+  const near = c.detections.filter(d => d.aim_off != null && d.aim_off <= 30).sort((a, b) => a.aim_off - b.aim_off)[0];
+  return ['no', `Target${c.target_id != null ? ` #${c.target_id}` : ''} NOT identified: ` +
+    (near ? `YOLO sees a ${near.name} (${(near.conf * 100).toFixed(0)}%) at the aim point, not a vehicle.` : 'nothing detected at the aim point.')];
+}
+
+function showSelected() {
+  const c = S.sel ? S.byId.get(S.sel) : null;
+  if (!c || !$('p2').classList.contains('on')) return;
+  img(c, im => { $('empty').hidden = true; $('big').hidden = false; draw($('big'), c, im, { labels: true, scale: c.w < 900 ? 1.5 : 1 }); });
+  const [cls, text] = verdictOf(c);
+  $('verdict').className = 'verdict ' + cls; $('verdict').textContent = text;
+  $('caption').innerHTML = `<b>${esc(capTitle(c))}</b> · ${fmtT(c.t)} · ${plural(c.detections.length, 'object')}` +
+    (c.alt != null ? ` · follower at ${num(c.alt)} m` : '') + (c.dist_m != null ? `, ${num(c.dist_m)} m from the target` : '');
+  $('dets').innerHTML = c.detections.map((d, i) => {
+    const pct = (d.conf * 100).toFixed(1), [rt, rc] = ROLE[d.role];
+    const [x1, y1, x2, y2] = d.box.map(v => Math.round(v));
+    return `<tr data-i="${i}" class="${S.selDet === i ? 'sel' : ''}"><td>${i + 1}</td>
+      <td><span class="badge ${rc}">${rt}</span></td><td><b>${esc(d.name)}</b></td>
+      <td>${pct}%<span class="bar"><div style="width:${pct}%;background:${COL[d.role]}"></div></span></td>
+      <td>${x1}, ${y1} – ${x2}, ${y2}</td><td>${d.aim_off == null ? '–' : d.aim_off + '%'}</td></tr>`;
+  }).join('') || '<tr><td colspan="6" class="muted">YOLO found no object in this image.</td></tr>';
+  for (const tr of $('dets').querySelectorAll('tr[data-i]'))
+    tr.onclick = () => { const i = +tr.dataset.i; S.selDet = S.selDet === i ? null : i; showSelected(); };
+  for (const th of document.querySelectorAll('.thumb')) th.classList.toggle('sel', +th.dataset.id === S.sel);
+}
+
+function select(id, manual) {
+  if (manual) $('follow').checked = false;
+  if (S.sel !== id) S.selDet = null;
+  S.sel = id; showSelected();
+}
+
+const passes = c => (!$('fsrc').value || c.source === $('fsrc').value) && (!$('ffol').value || c.follower === $('ffol').value) &&
+  (!$('ftgt').value || String(c.target_id) === $('ftgt').value);
+const newest = () => S.caps.filter(passes).at(-1);
+function filterChanged() { renderStrip(); if ($('follow').checked) { const n = newest(); if (n) select(n.id, false); } }
+function ensureOpt(sel, v, text) { if (![...sel.options].some(o => o.value === String(v))) sel.insertAdjacentHTML('beforeend', `<option value="${esc(v)}">${esc(text)}</option>`); }
+
+function renderStrip() {
+  if (!$('p2').classList.contains('on')) return;
+  const all = S.caps.filter(passes), list = all.slice(-80).reverse();
+  $('histn').textContent = `${all.length} images`;
+  const strip = $('strip'); strip.innerHTML = '';
+  for (const c of list) {
+    const d = document.createElement('div');
+    d.className = 'thumb' + (c.id === S.sel ? ' sel' : ''); d.dataset.id = c.id;
+    const cv = document.createElement('canvas'); d.appendChild(cv);
+    const dot = c.target_index != null ? '<span class="dot" style="background:var(--target)"></span>' :
+      (c.aim ? '<span class="dot" style="background:var(--bad)"></span>' : '');
+    const lbl = c.source === 'live' ? `${c.follower} live` : `${c.follower} #${c.target_id} photo ${c.view}`;
+    d.insertAdjacentHTML('beforeend', `<div class="t">${dot}<b>${esc(lbl)}</b> · ${c.detections.length} obj</div>`);
+    d.onclick = () => select(c.id, true);
+    strip.appendChild(d);
+    img(c, im => draw(cv, c, im, { scale: 150 / c.w }));
+  }
+}
+
+function renderLive() {
+  if (!$('p2').classList.contains('on')) return;
+  const box = $('live'), cams = S.info ? S.info.cameras : [];
+  if (!cams.length) { box.innerHTML = '<div class="muted">Live cameras off.</div>'; return; }
+  box.innerHTML = '';
+  for (const cam of cams) {
+    const c = [...S.caps].reverse().find(x => x.source === 'live' && x.follower === cam.follower);
+    const d = document.createElement('div'); d.className = 'tile';
+    if (!c || !cam.connected) {
+      d.innerHTML = `<div class="none"><b>${cam.follower}</b> camera: ${cam.connected ? 'waiting for a frame' : 'not running'}</div>`;
+    } else {
+      const cv = document.createElement('canvas'); d.appendChild(cv);
+      const tgt = c.target_index != null ? ` · <span style="color:var(--target)">target #${c.target_id} seen</span>` :
+        (c.aim ? ` · <span style="color:var(--bad)">target #${c.target_id} not seen</span>` : '');
+      d.insertAdjacentHTML('beforeend', `<div class="lbl"><b>${cam.follower}</b> · ${plural(c.detections.length, 'object')}${tgt}</div>`);
+      d.onclick = () => select(c.id, true);
+      img(c, im => draw(cv, c, im, { scale: 320 / c.w }));
+    }
+    box.appendChild(d);
+  }
+}
+
+function renderInfo() {
+  const i = S.info; if (!i) return;
+  $('model').textContent = `YOLO model: ${i.model}`;
+  $('classes').innerHTML = i.classes.map(c => `<div class="cls"><span class="id">${c.id}</span>
+    <span class="name">${esc(c.name)}</span><span class="badge ${c.target ? 'b-ok' : 'b-other'}">${c.target ? 'target' : 'not a target'}</span>
+    <span class="muted">${S.totals[c.name] || 0} seen</span></div>`).join('');
+}
+
+// ---------------- polling ----------------
+async function pollInfo() {
+  try { S.info = await (await fetch('/api/info')).json(); renderInfo(); renderLive(); }
+  catch (e) { $('model').textContent = 'dashboard server not reachable'; }
+}
+async function pollPipe() {
+  try { S.pipe = await (await fetch('/api/pipeline')).json(); renderPipeline(); } catch (e) { /* retry */ }
+}
+async function pollCaps() {
+  try {
+    const caps = await (await fetch(`/api/captures?since=${S.last}`)).json();
+    if (!caps.length) return;
+    for (const c of caps) {
+      S.caps.push(c); S.byId.set(c.id, c); S.last = Math.max(S.last, c.id);
+      for (const d of c.detections) S.totals[d.name] = (S.totals[d.name] || 0) + 1;
+      if (!S.followers.has(c.follower)) { S.followers.add(c.follower); ensureOpt($('ffol'), c.follower, c.follower); }
+      if (c.target_id != null && !S.targets.has(c.target_id)) {
+        S.targets.add(c.target_id);
+        const opts = [...S.targets].sort((a, b) => a - b);
+        const cur = $('ftgt').value;
+        $('ftgt').innerHTML = '<option value="">all targets</option>' + opts.map(t => `<option value="${t}">target #${t}</option>`).join('');
+        $('ftgt').value = cur;
+      }
+    }
+    for (const src of ['live', 'photo']) {            // at most 300 of each, like the server
+      const mine = S.caps.filter(x => x.source === src);
+      for (const o of mine.slice(0, Math.max(0, mine.length - 300))) { S.byId.delete(o.id); S.imgs.delete(o.id); }
+    }
+    S.caps = S.caps.filter(x => S.byId.has(x.id));
+    if ($('follow').checked) { const n = newest(); if (n) S.sel = n.id, S.selDet = null; }
+    renderStrip(); renderLive(); renderInfo(); showSelected();
+  } catch (e) { /* server restarting: try again */ }
+}
+$('fsrc').onchange = $('ffol').onchange = $('ftgt').onchange = filterChanged;
+$('follow').onchange = filterChanged;
+pollInfo(); pollPipe(); pollCaps();
+setInterval(pollCaps, 1000); setInterval(pollPipe, 1000); setInterval(pollInfo, 3000);
+</script>
+</body>
+</html>

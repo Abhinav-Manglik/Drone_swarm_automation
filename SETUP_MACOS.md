@@ -138,6 +138,14 @@ After the mission the page says "leader offline"; replay the recording any time:
 if 8080 is busy. The next mission overwrites the recording: copy it and `sim/logs/inspections/`
 to keep a run.)
 
+**Follower YOLO dashboard:** the same command also starts the follower dashboard at
+**http://127.0.0.1:8090/** and opens it together with the map (`YOLO_DASH=0` to not start it,
+`YOLO_DASH_PORT=8091` for another port). Tab 1 shows how each target is found, its GPS position
+and the calculation (leader pixel → GPS, target message, follower distance/bearing, inspection
+circle and aim point); tab 2 shows the follower cameras and photos with the YOLO detections.
+It stops with the mission; `.venv/bin/python -m follower_dashboard --open` shows the last mission
+afterwards. Details: `follower_dashboard/README.md`.
+
 **Failure tests** (item 7): something goes wrong in mid-mission and the team must still
 finish. `FAIL_FOLLOWER` = which follower (1..N), `FAIL_MODE` = what fails:
 

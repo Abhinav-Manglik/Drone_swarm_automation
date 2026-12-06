@@ -14,6 +14,8 @@ common/traffic.py      drone-drone conflict prediction (closest approach) + righ
 common/lossy.py        packet-loss simulator for the mission radio (failure tests)
 ground_station/        live browser map (served by the leader, http://127.0.0.1:8080/) + replay
                        of recorded missions: python -m ground_station.replay
+follower_dashboard/    follower YOLO dashboard (http://127.0.0.1:8090/, also started by run_mission.sh):
+                       follower cameras + YOLO, how each target is found, target GPS + calculation
 leader/                search flight + camera -> detect/track -> georeference -> target map;
                        mission.py: leader = MISSION COMMANDER (assigns, timeouts, re-assigns, end)
 follower/              one program per drone: heartbeat, own safety check (accept/refuse),

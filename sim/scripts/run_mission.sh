@@ -48,6 +48,9 @@
 #   (opens by itself when SHOW=1; GS_OPEN=0 to not open it, GS_PORT=0 to switch it off).
 #   Every mission is recorded to sim/logs/mission_track.jsonl; replay it afterwards with
 #   .venv/bin/python -m ground_station.replay --open
+#   Follower YOLO dashboard (follower cameras + YOLO + how each target is found, with GPS):
+#   http://127.0.0.1:8090/ while the mission runs, started with the ground station and opened
+#   with it (YOLO_DASH=0 to not start it, YOLO_DASH_PORT=N other port). Log: sim/logs/follower_dashboard.log
 #
 # Ctrl-C stops everything early. Logs: sim/logs/{launcher,leader,follower_0,follower_1..}.log
 
@@ -82,6 +85,8 @@ FAIL_MODE="${FAIL_MODE:-radio}"         # radio | drone | battery
 PACKET_LOSS="${PACKET_LOSS:-0}"         # 0..0.9: fraction of mission datagrams dropped each way
 GS_PORT="${GS_PORT:-8080}"              # live map http://127.0.0.1:GS_PORT/ (0 = off)
 GS_OPEN="${GS_OPEN:-$SHOW}"             # 1 = open the map in the default browser
+YOLO_DASH="${YOLO_DASH:-1}"              # 1 = also start the follower YOLO dashboard (follower_dashboard/)
+YOLO_DASH_PORT="${YOLO_DASH_PORT:-8090}"
 FOLLOWER_CAMERA="${FOLLOWER_CAMERA:-1}"  # 1 = followers photograph each target (sim/logs/inspections/)
 CROSS_TEST="${CROSS_TEST:-0}"            # 1 = F0 and F1 fly crossing paths right after takeoff
 [[ "$CROSS_TEST" == "1" ]] && ALT_SEP="${ALT_SEP:-0}"   # ... in the same layer (they must give way)
@@ -94,7 +99,7 @@ TRUTH_FILE="$REPO_DIR/sim/worlds/${WORLD}_targets.json"
 [[ -f "$TRUTH_FILE" ]] || TRUTH_FILE="$REPO_DIR/sim/worlds/targets.json"
 export N_FOLLOWERS WORLD FOLLOWER_CAMERA HEADLESS="${HEADLESS:-0}"
 
-LAUNCH_PID="" TAIL_PID="" CLEANED=0
+LAUNCH_PID="" TAIL_PID="" DASH_PID="" CLEANED=0
 FOLLOWER_PIDS=()
 say() { printf '\n\033[1;36m[mission] %s\033[0m\n' "$*"; }
 
@@ -104,6 +109,7 @@ cleanup() {
   CLEANED=1
   say "Stopping everything..."
   [[ -n "$TAIL_PID" ]] && kill "$TAIL_PID" 2>/dev/null || true
+  [[ -n "$DASH_PID" ]] && kill -TERM "$DASH_PID" 2>/dev/null || true
   pkill -f "tail -n \+1 -F $LOG/follower_" 2>/dev/null || true   # live follower display chain
   pkill -f "leader.leader_vision_nav" 2>/dev/null || true
   pkill -f "grep --line-buffered -v" 2>/dev/null || true
@@ -146,6 +152,32 @@ until grep -q "All up\." "$LOG/launcher.log" 2>/dev/null; do
   sleep 2
 done
 grep "^\[launch\]" "$LOG/launcher.log" | sed 's/^/   /'
+
+# ---- follower YOLO dashboard (separate read-only page; the mission does not depend on it) ----------
+if [[ "$YOLO_DASH" == "1" ]]; then
+  DASH_URL="http://127.0.0.1:$YOLO_DASH_PORT/"
+  if curl -s -o /dev/null "${DASH_URL}api/info"; then
+    say "     FOLLOWER YOLO DASHBOARD: already running at $DASH_URL (using that one)"
+  else
+    DASH_ARGS=(--port "$YOLO_DASH_PORT" --followers "$N_FOLLOWERS" --photo-dir "$LOG/inspections"
+               --leader-alt "$ALTITUDE" --alt-sep "$ALT_SEP" --truth-file "$TRUTH_FILE")
+    [[ "$TARGETS" == "vehicles" ]] && DASH_ARGS+=(--model "$MODEL")
+    [[ -n "$OBSTACLES" ]] && DASH_ARGS+=(--obstacles "$OBSTACLES")
+    [[ "$FOLLOWER_CAMERA" != "1" ]] && DASH_ARGS+=(--no-live)
+    if [[ "$GS_PORT" != "0" ]]; then DASH_ARGS+=(--gs-url "http://127.0.0.1:$GS_PORT"); else DASH_ARGS+=(--gs-url ""); fi
+    "$PY" -W ignore -u -m follower_dashboard "${DASH_ARGS[@]}" > "$LOG/follower_dashboard.log" 2>&1 &
+    DASH_PID=$!
+    disown "$DASH_PID" 2>/dev/null || true
+    say "     FOLLOWER YOLO DASHBOARD: $DASH_URL   (log: sim/logs/follower_dashboard.log)"
+  fi
+  if [[ "$GS_OPEN" == "1" ]] && command -v open >/dev/null; then
+    ( for _ in $(seq 1 120); do
+        curl -s -o /dev/null "${DASH_URL}api/info" && { open "$DASH_URL"; break; }
+        sleep 1
+      done ) >/dev/null 2>&1 &
+    disown $! 2>/dev/null || true
+  fi
+fi
 
 # ---- 2. followers: one program per drone ---------------------------------------------------
 say "2/3  Followers: one program per drone; take off to altitude layers, then report to the leader"
@@ -268,6 +300,7 @@ if [[ -f "$LOG/mission_summary.json" ]]; then
   say "Metrics: sim/logs/mission_summary.json (mission), sim/logs/search_summary.json (leader search)"
   [[ -d "$LOG/inspections" ]] && say "Inspection photos: sim/logs/inspections/  (target<ID>_F<i>_sheet.jpg = all views of one target)" || true
   [[ -s "$LOG/mission_track.jsonl" ]] && say "Replay this mission on the map: .venv/bin/python -m ground_station.replay --open" || true
+  [[ "$YOLO_DASH" == "1" ]] && say "Follower YOLO dashboard of this mission: .venv/bin/python -m follower_dashboard --open" || true
 else
   echo "Leader ended without a mission summary; see $LOG/leader.log" >&2; exit 1
 fi
